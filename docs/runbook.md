@@ -441,6 +441,25 @@ give them this file.
 
 A high-priority push that has not reached your phone within 10 minutes also goes as a text to `OPS_TEXT_TO`, between 8 AM and 9 PM Eastern only (a loud one, Max unreachable or money out, goes at any hour). See `src/push.js`.
 
+## If Claude stops (Nov 29, 2026)
+
+Two different things can stop. What happens to Always Open and Gates HQ in each:
+
+- **His Claude account or plan stops** (scheduled tasks, Claude pages, a Claude chat to fix things). Nothing in this
+  Worker needs it: Max, texting, the site, the app, every timer here and the weekly backup email keep running. The
+  Failsafe's watch used to be only a Claude scheduled task; now `src/failsafewatch.js` is its backup on this Worker's
+  10-minute timer (cron line `failsafe-watch`). It stands by while the Claude watch's last line (hq_kv 'failsafe'
+  `watch.at`) is under 26 hours old, then watches with the same 3, 4 and 5-day rules, finishes any stop that didn't reach
+  his contact within 30 minutes, and tells him once when it takes over. Its check-in link is `/hq/fs/<ci>` (a GET shows
+  the page; only the button, a POST, checks him in). Gates HQ 2 has the Failsafe screen (stop, turn back on, away, a
+  drill), so the Claude page isn't needed either. Only Claude can switch off Claude scheduled tasks or cancel open
+  Robinhood orders; the Claude watch does those if it still runs.
+- **Claude's API stops** (an outage, or the credits run out). Max switches to the free Cloudflare model on his own
+  (`brain()` in `src/voice.js`; two failed hourly checks put every call on it until Claude answers again). Texts Gates
+  HQ would answer go to him with a push instead (`src/hqtexts.js`), plans from texts and mail wait and are read again
+  later (`src/hqplans.js`), and calls Gates HQ makes for him wait (`src/hqcalls.js`, from hq_kv 'claude-health', which
+  Max's check writes) and say so once. Keep auto-reload on for the API credits.
+
 ## What you control, on the website (Nov 11, 2026)
 
 Every page of the site (home, the eight trade pages, dental, insurance) has a band right before the plans called

@@ -125,13 +125,19 @@ function schedText(day, cal, plans, now, routine) {
   return lines.join('\n');
 }
 
+// Claude down, out of credits or unreachable (Nov 29, 2026: "if Claude stops"): null, so the text is handed to him with a
+// push ("couldn't read it right now") instead of the whole batch failing and the text waiting with nobody told.
 async function askClaude(env, user) {
   if (!env.ANTHROPIC_API_KEY) return null;
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: Object.assign({ authorization: 'Bearer ' + env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, env.ANTHROPIC_WORKSPACE ? { 'anthropic-workspace-id': env.ANTHROPIC_WORKSPACE } : {}),
-    body: JSON.stringify({ model: env.HQ_TEXT_MODEL || MODEL, max_tokens: 2000, system: [{ type: 'text', text: SYS, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: user }] })
-  });
+  let r;
+  try {
+    r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: Object.assign({ authorization: 'Bearer ' + env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, env.ANTHROPIC_WORKSPACE ? { 'anthropic-workspace-id': env.ANTHROPIC_WORKSPACE } : {}),
+      body: JSON.stringify({ model: env.HQ_TEXT_MODEL || MODEL, max_tokens: 2000, system: [{ type: 'text', text: SYS, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: user }] }),
+      signal: AbortSignal.timeout(60000)
+    });
+  } catch (e) { return null; }
   if (!r.ok) return null;
   const j = await r.json().catch(() => ({}));
   const txt = (j.content || []).filter(c => c.type === 'text').map(c => c.text || '').join('');

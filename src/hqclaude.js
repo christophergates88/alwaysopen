@@ -60,4 +60,6 @@ export async function aoNumbers(env, wk, day0) {
 export class HqClaude extends WorkerEntrypoint {
   async messages(body) { return askClaude(this.env, body); }
   async alwaysOpenNumbers(wk, day0) { return aoNumbers(this.env, wk, day0); }
+  // the Failsafe's backup watch, run now (Gates HQ 2's Failsafe screen after a stop, Turn back on or a drill): failsafewatch.js
+  async failsafe() { try { return { ok: true, result: await (await import('./failsafewatch.js')).fsWatch(this.env, Date.now()) }; } catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 200) }; } }
 }

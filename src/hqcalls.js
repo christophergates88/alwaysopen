@@ -77,7 +77,7 @@ export async function ensureHqCalls(env) {
   ]);
   // Columns added Nov 10 (the page made the table with the first ones): who it was for, and which line called.
   const have = new Set((((await env.DB.prepare('PRAGMA table_info(hq_calls_out)').all()).results) || []).map(c => c.name));
-  for (const [c, t] of [['kind', "TEXT DEFAULT 'business'"], ['name', "TEXT DEFAULT ''"], ['relation', "TEXT DEFAULT ''"], ['from_num', "TEXT DEFAULT ''"], ['secs', 'INTEGER DEFAULT 0']]) {
+  for (const [c, t] of [['kind', "TEXT DEFAULT 'business'"], ['name', "TEXT DEFAULT ''"], ['relation', "TEXT DEFAULT ''"], ['from_num', "TEXT DEFAULT ''"], ['secs', 'INTEGER DEFAULT 0'], ['held_told', "TEXT DEFAULT ''"]]) {
     if (!have.has(c)) { try { await env.DB.prepare(`ALTER TABLE hq_calls_out ADD COLUMN ${c} ${t}`).run(); } catch (e) { /* added by another request at the same moment */ } }
   }
   ready.add(env.DB);
@@ -202,6 +202,16 @@ export async function hqCallsTick(env, now) {
   if (Date.parse(row.approved_at || '') < now - 6 * 3600e3) return fail('Approved too long ago; tap Call again.');
   const e = eastern(now);
   if (e.hour < 8 || e.hour >= 20) return 0;   // waits for 8 AM
+  // Claude failed its last two checks (voice.js claudeHealth): the call waits (approved calls still end after 6 hours),
+  // and he is told once per call, instead of whoever answers hearing nothing.
+  const ch = await kvGet(env, 'claude-health');
+  if (ch && ch.ok === false && Date.parse(ch.at || '') > now - 3 * 3600e3) {
+    if (!row.held_told) {
+      await env.DB.prepare('UPDATE hq_calls_out SET held_told = ?1 WHERE id = ?2').bind(iso, row.id).run();
+      try { const { push } = await import('./push.js'); await push(env, { title: 'Your call is waiting: Claude is down', body: 'Gates HQ is holding your call to ' + String(row.business || row.name || 'them').slice(0, 60) + ' until Claude answers again, so nobody picks up to silence. It goes on its own (within 6 hours of your tap).', priority: 'default', tags: 'hourglass' }); } catch (x) { /* it still waits */ }
+    }
+    return 0;
+  }
   const today = await env.DB.prepare("SELECT COUNT(*) AS n FROM hq_calls_out WHERE sid != '' AND approved_at >= ?1").bind(new Date(now - 24 * 3600e3).toISOString()).first();
   if (today && today.n >= MAX_DAY) return fail('That’s 8 calls today, the daily limit. Tap Call again tomorrow.');
   const p10 = ph10(row.number);

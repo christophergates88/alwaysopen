@@ -3526,6 +3526,19 @@ export async function setBackup(env, on, now) {
   else await env.DB.prepare("DELETE FROM drill_meta WHERE k = 'backup-until'").run();
   forcedRead = 0;
 }
+// Gates HQ's copy of the last check (Nov 29, 2026), in its own database: hq_kv 'claude-health' {ok, down_since, at}. Two
+// failed checks in a row (the same rule as Max's backup switch) mark Claude down; the calls Gates HQ makes for Christopher
+// (hqcalls.js) wait while it is, because a call nobody can talk on is dead air for whoever picks up.
+async function claudeHealth(env, ok, lastFailed) {
+  try {
+    const { hqEnv } = await import('./hqdb.js');
+    const h = hqEnv(env), now = new Date().toISOString();
+    const r = await h.DB.prepare("SELECT v FROM hq_kv WHERE k = 'claude-health'").first();
+    const was = r && r.v ? JSON.parse(r.v) : {};
+    const v = ok ? { ok: true, at: now } : { ok: !lastFailed, at: now, down_since: lastFailed ? (was.down_since || now) : '' };
+    await h.DB.prepare("INSERT OR REPLACE INTO hq_kv (k, at, v) VALUES ('claude-health', ?1, ?2)").bind(now, JSON.stringify(v)).run();
+  } catch (e) { /* only a copy */ }
+}
 async function claudeCheck(env) {
   let lastFailed = false;
   try {
@@ -3538,9 +3551,11 @@ async function claudeCheck(env) {
   try {
     const r = await claude(env, 'You are a test. Reply with one short word.', [{ role: 'user', content: 'Say hello.' }], t => { text += t; }, 20);
     await vlog(env, 'claude-check', JSON.stringify({ ok: true, key: true, ms: Date.now() - t0, text: text.slice(0, 30), model: r.model }));
+    await claudeHealth(env, true);
     if (await backupForced(env)) { await setBackup(env, false); await opsPing(env, 'Always Open: Max is back on Claude', 'Claude answered the check again, so calls are back on the main model.', 'default', 'white_check_mark'); }
   } catch (e) {
     await vlog(env, 'claude-check', JSON.stringify({ ok: false, key: true, ms: Date.now() - t0, error: String((e && e.message) || e).slice(0, 400) }));
+    await claudeHealth(env, false, lastFailed);
     if (lastFailed && env.AI && !(await backupForced(env))) { await setBackup(env, true); await opsAlert(env, 'max-backup', '', 'Claude failed two checks in a row (' + String((e && e.message) || e).slice(0, 160) + '), so Max is answering every call with the backup model for now. He switches back on his own when Claude answers again.'); }
   }
 }
