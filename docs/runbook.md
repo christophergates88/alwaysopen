@@ -66,6 +66,22 @@ sends you to its Google part; every push and the Monday email open it. `Open Alw
 Mac. A new kind of thing that needs him goes into this page's list (gather() in opshq.js, or boardItems() in
 opsboard.js), never onto a page of its own.
 
+### The Easy Button (src/easy.js, at /ops/easy)
+
+Nov 30, 2026: "an easy button that shows exactly what i need to do and babies me on how to do it but you do most of it
+for me ... simple simple". The same things HQ lists (it reads `hqState` without the figures), one card at a time, in
+the order worth doing: badly broken first, clients who wrote, new people to call back, Google, the week's to-dos,
+people already being talked to, then the smaller things that are off. Each card: **Done for you** (what the site
+already did), **Your part** (one to four numbered steps) and one big button, plus Skip for now. The big glowing EASY
+button sits at the top of HQ, and the "client wrote" push and the 6 PM reminder open it (`easyLink`, `&go` opens the
+first card). Its buttons use HQ's own addresses (/ops/hq/reply, /ops/hq/lead, /ops/hq/post, /ops/post, /ops/done).
+`/ops/easy/draft` writes ahead with Claude (Sonnet, through hqclaude.js askClaude): the client's answer (with a `todo`
+when the answer promises a change, which becomes a one-tap hand-off to Claude after Send) and the call-back script
+from what the lead told us. Drafts are kept in `easy_drafts`, keyed by the last message or the lead's status, so a
+reload costs nothing; with no key or no answer it falls back to a plain starter, never an error. A fix whose plain
+words say `Tell Claude: "…"` becomes a "Copy it and open Claude" button (claude.ai/new?q=, and the clipboard). On an
+iPhone, Share, Add to Home Screen makes it an app called Easy (the HQ cookie keeps it signed in for a year).
+
 The older HQ page on claude.ai (filled by the scheduled task below) still holds a few tools this page does not: adding
 a client by hand, the approved wording for regulated clients, and the monthly report numbers.
 

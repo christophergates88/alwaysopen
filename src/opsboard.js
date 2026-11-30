@@ -37,6 +37,8 @@ export async function boardToken(env, now) {
 const legacyToken = env => mac(env, 'ops-board-v1', 20);
 // A fresh link to Always Open HQ (opshq.js), for the pushes and emails that say "answer them" or "it is on HQ".
 export async function hqLink(env) { const t = await boardToken(env); return t ? 'https://alwaysopenoffice.com/ops/hq?t=' + t : ''; }
+// The Easy Button (easy.js), opened straight on the first thing to do, for the pushes that say "answer them".
+export async function easyLink(env) { const t = await boardToken(env); return t ? 'https://alwaysopenoffice.com/ops/easy?t=' + t + '&go' : ''; }
 function cookieOf(req) { const m = /(?:^|;\s*)aob=([0-9]+\.[0-9a-f]{32})/.exec((req && req.headers && req.headers.get('cookie')) || ''); return m ? m[1] : ''; }
 async function cookieOk(env, req) {
   const v = cookieOf(req); if (!v) return false;
@@ -239,6 +241,8 @@ export async function handleOpsBoard(req, env, url) {
   const path = url.pathname;
   // The page: /ops and /ops/hq are both Always Open HQ (opshq.js), the one page with everything that needs him on it.
   if (path === '/ops' || path === '/ops/hq' || path === '/ops/hq/reply' || path === '/ops/hq/lead' || path === '/ops/hq/post' || path === '/ops/hq/client') return (await import('./opshq.js')).handleHq(req, env, url, { allowed, boardToken, boardCookie });
+  // The Easy Button (easy.js): the same things, one at a time, with the work already done.
+  if (path === '/ops/easy' || path === '/ops/easy/draft') return (await import('./easy.js')).handleEasy(req, env, url, { allowed, boardToken, boardCookie });
   if (path === '/ops/done') {
     let b = {}; try { b = await req.json(); } catch (e) { /* bad body */ }
     if (req.method !== 'POST' || !(await allowed(req, env, url, String(b.t || '')))) return new Response('{"ok":false}', { status: 403, headers: { 'content-type': 'application/json' } });

@@ -227,24 +227,38 @@ test('a message to the team reaches Christopher by push and email', async () => 
   assert.ok(world.pushes.length > before && world.mail.length > mails);
   assert.ok(world.pushes.at(-1).title.startsWith('Hours change'));
   assert.equal((await site.call(A('/api/message'), { json: { text: '  ' } })).status, 400);
-  // Always Open HQ on the site (Nov 11, 2026): tapping that push opens the page with their message and the answer box,
-  // and what is typed there shows in their app. No copy anywhere in between.
+  // The Easy Button (Nov 30, 2026): tapping that push opens it on the first thing to do, their message with the answer
+  // box under it (Always Open HQ, Nov 11, still lists it too), and what is sent there shows in their app. No copy anywhere in between.
   const link = world.pushes.at(-1).click;
-  assert.match(link, /^https:\/\/alwaysopenoffice\.com\/ops\/hq\?t=[0-9]{8}[0-9a-f]{32}$/, 'the push opens HQ on a tap');
+  assert.match(link, /^https:\/\/alwaysopenoffice\.com\/ops\/easy\?t=[0-9]{8}[0-9a-f]{32}&go$/, 'the push opens the Easy Button on a tap');
   const plainPart = raw => { const m = /Content-Type: text\/plain[^\r\n]*\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+)/.exec(raw); return m ? Buffer.from(m[1].replace(/\s+/g, ''), 'base64').toString('utf8') : raw; };
   const mailText = plainPart(world.mail.at(-1).raw);
-  assert.ok(mailText.includes('Answer on Always Open HQ. It shows in their app.') && mailText.includes(link), 'the email says where to answer, with the same link: ' + mailText.slice(0, 300));
-  const hq = await site.call(link.replace('https://alwaysopenoffice.com', ''));
+  assert.ok(mailText.includes('Your answer is already written: read it and tap Send.') && mailText.includes(link), 'the email says where to answer, with the same link: ' + mailText.slice(0, 300));
+  const ez = await site.call(link.replace('https://alwaysopenoffice.com', ''));
+  assert.equal(ez.status, 200);
+  assert.match(ez.text, /is waiting on you<\/h1>/);
+  assert.match(ez.text, /Hours change: We are closed Monday for the holiday\./);
+  assert.match(ez.text, new RegExp('data-act="send" data-client="' + cid + '"'), 'one tap sends it');
+  assert.equal((await site.call('/ops/easy')).status, 404, 'without the link the page is not there');
+  const t = new URL(link).searchParams.get('t');
+  const hq = await site.call('/ops/hq?t=' + t);
   assert.equal(hq.status, 200);
   assert.match(hq.text, /<h2>Reply to clients \(1\)<\/h2>/);
-  assert.match(hq.text, /Hours change: We are closed Monday for the holiday\./);
+  assert.match(hq.text, /class="ezb" href="\/ops\/easy\?t=/, 'HQ opens with the Easy Button');
   assert.equal((await site.call('/ops/hq')).status, 404, 'without the link the page is not there');
-  const t = new URL(link).searchParams.get('t');
-  const sent = await site.call('/ops/hq/reply', { json: { t, client: cid, text: 'Done. Max tells callers you are closed Monday.' } });
+  // the answer is written before he gets to it (Claude), and the change it promises is handed on
+  const before2 = world.aiNote;
+  world.aiNote = b => (/You write replies for Chris/.test(String(b.system || '')) ? { reply: 'Done. Max tells callers you are closed Monday.', todo: 'Set the client closed on Monday for the holiday.' } : (typeof before2 === 'function' ? before2(b) : before2));
+  const drafted = await site.call('/ops/easy/draft', { json: { t, kind: 'reply', id: cid } });
+  world.aiNote = before2;
+  assert.equal(drafted.status, 200, drafted.text);
+  assert.deepEqual(drafted.json(), { ok: true, reply: 'Done. Max tells callers you are closed Monday.', todo: 'Set the client closed on Monday for the holiday.', source: 'claude' });
+  const sent = await site.call('/ops/hq/reply', { json: { t, client: cid, text: drafted.json().reply } });
   assert.deepEqual(sent.json(), { ok: true });
   const seen = (await site.call(A('/api/state'))).json().messages;
   assert.ok(seen.some(m => m.dir === 'out' && m.text === 'Done. Max tells callers you are closed Monday.'), 'the client sees the answer in their app');
-  assert.match((await site.call(link.replace('https://alwaysopenoffice.com', ''))).text, /Clients waiting on your reply: none/, 'answered: nobody is waiting');
+  assert.match((await site.call('/ops/hq?t=' + t)).text, /Clients waiting on your reply: none/, 'answered: nobody is waiting');
+  assert.doesNotMatch((await site.call(link.replace('https://alwaysopenoffice.com', ''))).text, /data-act="send"/, 'and the Easy Button has nobody to answer');
 });
 
 test('"finished a job" adds the customer once and needs their OK to be contacted', async () => {

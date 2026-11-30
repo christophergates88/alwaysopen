@@ -18,6 +18,7 @@
 import { AUTO_BY, INTERNAL } from './checks.js';
 import { PROMISES } from './facts.js';
 import * as D from './hqdash.js';
+import { easyTasks, easySummary } from './easy.js';
 const SUPPORT_NAME = PROMISES.support;   // Chris: the name on every answer
 
 const DAY = 864e5;
@@ -55,7 +56,8 @@ const tel = p => { const d = String(p || '').replace(/[^0-9+]/g, ''); return d ?
 export const LEAD_STATUS = ['new', 'talking', 'won', 'lost'];
 
 // Everything the page shows, read fresh.
-export async function hqState(env, now) {
+// o.noDash: skip the figures (the Easy Button page needs only what needs him).
+export async function hqState(env, now, o) {
   now = now || Date.now();
   const iso = ms => new Date(ms).toISOString();
   const [clients, lines, bills, calls7, pending, lastIn, lastSeen, waitingRows, leads, calls, tests, more] = await Promise.all([
@@ -74,7 +76,7 @@ export async function hqState(env, now) {
     gather(env, now)
   ]);
   // the analytical half: on its own, so the page still opens with its buttons if a number cannot be read
-  let dash = null; try { dash = await D.dashState(env, now); } catch (e) { dash = null; }
+  let dash = null; if (!(o && o.noDash)) { try { dash = await D.dashState(env, now); } catch (e) { dash = null; } }
   const by = (list, k) => { const m = new Map(); for (const r of list) m.set(r[k], r); return m; };
   const L = by(lines, 'client_id'), B = by(bills, 'client_id'), C7 = by(calls7, 'client_id'), P = by(pending, 'client_id'), LI = by(lastIn, 'client_id'), LS = by(lastSeen, 'client_id');
   const name = new Map(clients.map(c => [c.client_id, c.business || c.client_id]));
@@ -193,7 +195,20 @@ const CSS = '.big{font-size:22px;font-weight:700;color:var(--ink);margin:0 0 2px
   '.kv{display:block;padding:8px 0;border-top:1px solid var(--line);font-size:14px;color:var(--slate);overflow-wrap:anywhere}.kv:first-child{border-top:0}.kv b{display:block;color:var(--ink);font-size:15px}' +
   // the switches come ready-made from the board (opsboard.js switchSection, mapSection)
   '.dr0 h2{display:none}.bd section{margin:0}.bd h2{margin:10px 0 8px}.bd .it{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-bottom:8px;background:var(--soft)}.bd .it span{display:block;color:var(--slate);font-size:14px}' +
-  ':focus-visible{outline:2px solid var(--ink);outline-offset:2px}';
+  ':focus-visible{outline:2px solid var(--ink);outline-offset:2px}' +
+  // the Easy Button (easy.js): first thing on the page, in the sign's neon
+  '.ezb{display:flex;align-items:center;gap:16px;margin:14px 0 4px;padding:14px 18px;border-radius:18px;background:#120707;border:2px solid #FF6A5E;color:#fff;text-decoration:none;box-shadow:0 0 16px rgba(255,90,77,.5),inset 0 0 18px rgba(255,90,77,.22);min-height:84px}' +
+  '.ezb .o{flex:none;width:62px;height:62px;border-radius:50%;border:2px solid #FF6A5E;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;letter-spacing:.12em;text-shadow:0 0 8px #FF6A5E;box-shadow:0 0 12px rgba(255,90,77,.6),inset 0 0 10px rgba(255,90,77,.35)}' +
+  '.ezb b{display:block;font-size:21px;line-height:1.2}.ezb small{display:block;color:#FFD9D5;font-size:14.5px;margin-top:2px}.ezb::after{content:"›";margin-left:auto;font-size:30px;color:#FF6A5E}' +
+  '.ezb.clear{background:#07160F;border-color:#3BE39B;box-shadow:0 0 14px rgba(59,227,155,.4),inset 0 0 16px rgba(59,227,155,.18)}.ezb.clear .o{border-color:#3BE39B;text-shadow:0 0 8px #3BE39B;box-shadow:0 0 12px rgba(59,227,155,.5)}.ezb.clear small{color:#CFF7E6}.ezb.clear::after{color:#3BE39B}';
+
+// The big button at the top of HQ: how much is waiting, and the way in.
+export function easyButton(s, tok) {
+  let E = null; try { E = easySummary(easyTasks(s)); } catch (e) { E = null; }
+  if (!E) return '';
+  return '<a class="ezb' + (E.n ? '' : ' clear') + '" href="/ops/easy?t=' + esc(tok) + '"><span class="o">EASY</span><span><b>' + (E.n ? 'Easy Button' : 'All clear') + '</b><small>' +
+    esc(E.n ? E.label + '. One at a time, with the work already started for you.' : 'Nothing needs you. Tap to see the Easy Button.') + '</small></span></a>';
+}
 
 function msgBox(id, label) {
   return '<label style="display:block"><span class="sub" style="color:var(--slate);font-size:14px">' + esc(label) + '</span><textarea maxlength="1000" data-for="' + esc(id) + '"></textarea></label>' +
@@ -426,6 +441,7 @@ export function hqHtml(s, tok) {
     '<title>' + (total ? '(' + total + ') ' : '') + 'Always Open HQ</title><style>' + D.DASH_CSS + CSS + (s.driftCss || '') + '</style></head><body><main id="top">' +
     '<div class="top"><div class="r1"><h1>Always Open HQ</h1><span class="asof">' + esc(asOf) + ' ET · <a href="/ops/hq?t=' + esc(tok) + '">Check again</a></span></div>' +
     '<nav class="jump" aria-label="Parts of this page">' + chip('needs', 'Needs you', total) + chip('system', 'System', bad) + chip('money', 'Money') + chip('sales', 'Sales') + chip('calls', 'Calls') + chip('clients', 'Clients') + chip('texts', 'Texts') + chip('work', 'Work') + chip('look', 'Controls') + '</nav></div>' +
+    easyButton(s, tok) +
     tiles(s, d, T, total, open) +
     // ---- what needs him: the buttons live here
     '<h2 id="needs">Needs you</h2>' +

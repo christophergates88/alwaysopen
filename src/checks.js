@@ -216,8 +216,9 @@ export async function messageTimer(env, now, h) {
   }
   if (late.length) {
     const lines = late.slice(0, 4).map(r => (r.business || r.client_id) + ' (' + (r.by || 'owner') + '): ' + String(r.text || '').replace(/\s+/g, ' ').slice(0, 90));
-    let hq = ''; try { hq = await (await import('./opsboard.js')).hqLink(env); } catch (e) { hq = ''; }
-    await ping(env, h, 'Always Open: ' + plural(late.length, 'client message') + ' to answer by 6 PM', lines.join('\n') + '\n' + (hq ? 'Tap to answer on Always Open HQ. It shows in their app.' : 'Answer on Always Open HQ and it shows in their app.'), 'high', 'speech_balloon', hq);
+    // a tap opens the Easy Button (easy.js) on the first thing to do, with the answer already written
+    let hq = ''; try { hq = await (await import('./opsboard.js')).easyLink(env); } catch (e) { hq = ''; }
+    await ping(env, h, 'Always Open: ' + plural(late.length, 'client message') + ' to answer by 6 PM', lines.join('\n') + '\n' + (hq ? 'Tap: your answer is already written. Read it and tap Send.' : 'Answer on Always Open HQ and it shows in their app.'), 'high', 'speech_balloon', hq);
   }
   return { reminded: late.length };
 }
