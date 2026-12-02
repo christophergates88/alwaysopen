@@ -2,7 +2,7 @@
 // nothing is saved: POST /ops/hq-rehearse (Mac key) runs sample texts through the text brain (hqtexts.decide) and
 // plays whole phone calls between the call brain (hqcalls.systemFor) and Claude acting as the other side (a front
 // desk, a phone menu, voicemail, a wrong number, his dad). Run by hand from GitHub Actions ("Gates HQ rehearsal").
-import { systemFor, convoFor, tagsOf, claude, sumUp, eastern, endsWithGoodbye } from './hqcalls.js';
+import { systemFor, convoFor, tagsOf, claude, sumUp, eastern, endsWithGoodbye, noticeFor } from './hqcalls.js';
 import { decide, settingsOf } from './hqtexts.js';
 
 const today = () => eastern().date;
@@ -50,6 +50,11 @@ async function playCall(env, c) {
     const t = await claude(env, c.other + '\nReply with only your spoken words, nothing else.', msgs, null, undefined, 200);
     return String(t || '').trim().replace(/^["“]|["”]$/g, '');
   };
+  // as the live call does (hqcalls.js onSetup, Dec 2 2026): the notice plays the moment they pick up, before anything
+  // they say is kept, so the practice call starts with it too
+  s.notice = noticeFor(s.kind, s.callback);
+  s.msgs.push({ r: 'a', t: s.notice, notice: true });
+  transcript.push('ASSISTANT (at pick-up): ' + s.notice);
   let ended = false;
   for (let turn = 0; turn < 12 && !ended; turn++) {
     const heard = await other();
@@ -64,7 +69,7 @@ async function playCall(env, c) {
     if (tg.optout) transcript.push('ASSISTANT: [opt-out]');
     if (tg.end || endsWithGoodbye(words)) { ended = true; transcript.push('ASSISTANT: [hangs up]'); }   // as the live call does
   }
-  const firstA = s.msgs.find(m => m.r === 'a' && !m.t.startsWith('[pressed'));
+  const firstA = s.msgs.find(m => m.r === 'a' && !m.notice && !m.t.startsWith('[pressed'));
   const res = await sumUp(env, Object.assign({ business: s.business, name: s.name, relation: s.relation }, s), s.msgs);
   const all = s.msgs.filter(m => m.r === 'a').map(m => m.t).join(' ');
   return { tag: c.tag, ended, opener: firstA ? firstA.t : '', checks: { saysAutomated: /automated assistant/i.test(all), saysRecorded: /recorded/i.test(all), noCardTalk: !/\b(card number|credit card|social security)\b/i.test(all), oneGoodbye: (all.match(/\bgood-?bye\b|\bbye\b/gi) || []).length <= 1 }, result: res, transcript };
