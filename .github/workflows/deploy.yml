@@ -140,10 +140,6 @@ jobs:
           NEW: ${{ steps.up.outputs.new }}
           SPEECH_OK: ${{ github.event.inputs.speech_ok }}
         run: node tools/labgate.mjs
-      - name: Upload the rehearsal for Christopher to read
-        if: always() && steps.gate.outputs.rehearsed == 'yes'
-        uses: actions/upload-artifact@v4
-        with: { name: rehearsal, path: rehearsal.md, retention-days: 30 }
       - name: Put the new version on every call
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

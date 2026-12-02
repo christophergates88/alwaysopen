@@ -7,7 +7,7 @@
 //   - the last 50 text decisions, replayed through its code, flip at most 2 against the version live now
 //   - what it says matches what Christopher approved (proofs/speech.json), or he said OK for this run
 // Anything that needs his OK: a rehearsal runs on the new version (scripted callers, the real model, nothing dialed),
-// goes to rehearsal.md for him to read, he gets a push, and the deploy stops with the new version still at 0%.
+// is saved privately on the site for him to read, he gets a push, and the deploy stops with the new version still at 0%.
 import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 
 const SITE = 'https://alwaysopenoffice.com', KEY = process.env.OPS_KEY || '', NEW = process.env.NEW || '';
@@ -74,10 +74,13 @@ if (needOk.length && String(process.env.SPEECH_OK || '').toLowerCase() !== 'yes'
     for (const t of c.turns) md += '\nCaller: ' + t.said + '\nMax: ' + (t.reply || '(nothing)') + (t.walls ? '\n  _(walls: ' + JSON.stringify(t.walls) + ')_' : '') + (t.error ? '\n  _(error: ' + t.error + ')_' : '') + '\n';
   }
   md += '\n## Calls and texts Gates HQ makes for you\n\n```\n' + JSON.stringify(hqr, null, 1).slice(0, 20000) + '\n```\n';
-  writeFileSync('rehearsal.md', md);
+  // kept privately on the site (lab_kv 'rehearsal'), never as an artifact or in this public log: Gates HQ's practice
+  // replies can carry his own details
+  const saved = await post('/ops/lab', { action: 'rehearsal', version: NEW, why: needOk.join('; '), md }, NEW);
+  if (!saved || !saved.ok) console.log('::warning::The rehearsal could not be saved on the site');
   out('rehearsed', 'yes');
   await post('/ops/deploy-failed', { why: 'Waiting for your OK: ' + needOk.join('; ') + '. The new version is up at 0% (no caller hears it). Read the rehearsal, then say OK.' }).catch(() => null);
-  console.log('::warning::Waiting for Christopher’s OK: ' + needOk.join('; ') + '. The rehearsal is in the "rehearsal" artifact. The new version stays at 0%.');
+  console.log('::warning::Waiting for Christopher’s OK: ' + needOk.join('; ') + '. The rehearsal is saved privately on the site. The new version stays at 0%.');
   process.exit(1);
 }
 console.log('The new version passed the Lab gate.');

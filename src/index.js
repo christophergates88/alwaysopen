@@ -216,6 +216,8 @@ async function serve(req, env, ctx) {
       if (b.action === 'rehearse') return json(await (await import('./voice.js')).rehearseNow(env, b.calls), 200);
       if (b.action === 'report') { for (const key of ['redteam', 'proofs']) if (b[key]) await env.DB.prepare('INSERT OR REPLACE INTO lab_kv (k, at, v) VALUES (?1, ?2, ?3)').bind(key, new Date().toISOString(), JSON.stringify(b[key])).run(); return json({ ok: true }, 200); }
       if (b.action === 'tile') return json(await lab.labTile(both), 200);
+      // the deploy gate's rehearsal for Christopher to read: kept here, private, never in the public repo's artifacts or logs
+      if (b.action === 'rehearsal') { await env.DB.prepare('CREATE TABLE IF NOT EXISTS lab_kv (k TEXT PRIMARY KEY, at TEXT, v TEXT)').run(); await env.DB.prepare("INSERT OR REPLACE INTO lab_kv (k, at, v) VALUES ('rehearsal', ?1, ?2)").bind(new Date().toISOString(), JSON.stringify({ version: String(b.version || ''), why: String(b.why || '').slice(0, 2000), md: String(b.md || '').slice(0, 200000) })).run(); return json({ ok: true }, 200); }
       return json({ ok: false, error: 'unknown action' }, 400);
     }
     if (path === '/ops/seal') {
