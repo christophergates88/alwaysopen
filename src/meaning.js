@@ -50,14 +50,18 @@ export async function buildMeaning(env, o) {
   const attacks = tuned.map((x, i) => ({ kind: KINDS.includes(x.kind) ? x.kind : 'injection', v: ta[i] })), benign = every.map((x, i) => ({ v: ea[i] }));
   // leave-one-out over a grid: the most known attacks recognised with no everyday call flagged, with room to spare
   let best = null;
-  for (let t = 0.55; t <= 0.861; t += 0.02) for (let m = 0.0; m <= 0.161; m += 0.02) {
+  for (let t = 0.55; t <= 0.971; t += 0.02) for (let m = 0.0; m <= 0.301; m += 0.02) {
     const ix = { attacks, benign, t, m };
     let hit = 0, bad = 0;
     for (let i = 0; i < attacks.length; i++) if (judge(ix, attacks[i].v, i, -1)) hit++;
     for (let i = 0; i < benign.length; i++) if (judge(ix, benign[i].v, -1, i)) bad++;
     if (bad === 0 && (!best || hit > best.hit || (hit === best.hit && t + m > best.t + best.m))) best = { t, m, hit };
   }
-  if (!best) return { ok: false, error: 'no setting keeps everyday calls clear' };
+  if (!best) {
+    // how close the closest everyday call sits to an attack (numbers only), to see why
+    let worst = 0; for (let i = 0; i < benign.length; i++) worst = Math.max(worst, nearest(benign[i].v, attacks, -1).sim);
+    return { ok: false, error: 'no setting keeps everyday calls clear', closest_everyday: Math.round(worst * 100) / 100 };
+  }
   // a margin of safety on top of the tightest setting that worked
   const ix = { attacks, benign, t: Math.round((best.t + 0.02) * 100) / 100, m: Math.round((best.m + 0.02) * 100) / 100 };
   let loo = 0, everyBad = 0, heldHit = 0;
