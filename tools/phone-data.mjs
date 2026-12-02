@@ -284,7 +284,6 @@ export const FOLDS = {
     go: 'Real screens. Tap a card and watch it work.',
     try: 'Our own line. Call it and test him.',
     audit: 'What the free audit covers, with a sample report.',
-    only: 'Tap to open all seven.',
     what: 'Reviews, your Google profile, posts and follow-ups, in detail.',
     'map-feature': 'Every member on one map, nearest first. Nobody pays to be on it.',
     industries: 'A page for your kind of business.',
@@ -293,8 +292,7 @@ export const FOLDS = {
     regulated: 'Insurance agencies and other businesses that can’t share a client list.'
   },
   trade: {
-    calls: 'How calls, follow-ups and reviews work for a business like yours.',
-    only: 'Tap to open all four.'
+    calls: 'How calls, follow-ups and reviews work for a business like yours.'
   },
   dental: {
     calls: 'How Max answers, and what reaches the front desk.'

@@ -107,7 +107,8 @@ test('O2: each claim on the home page and a trade page has its own label', () =>
   assert.match(trade, new RegExp('<span>Outreach calls: Max calls[^<]*' + soon + '</span></li>'));
   for (const h of [home, trade]) {
     assert.match(h, new RegExp('<li><b>Outreach calls</b><span>: on Pro, [^<]*' + soon + '</span></li>'));
-    assert.match(h, new RegExp('<h3>Outreach calls to businesses' + soon + '</h3>'));
+    // Dec 2, 2026: the Only here section (which held an <h3>Outreach calls to businesses) repeated the Try it cards and is gone
+    assert.doesNotMatch(h, /id="only"/);
     for (const card of h.match(/<article class="aos-card" id="aos-outreach"[\s\S]*?<div class="aos-scn"/g)) assert.ok(card.includes(soon), 'every Outreach card title carries the label');
   }
   assert.equal((home.match(/id="aos-outreach"/g) || []).length, 7);
@@ -118,7 +119,7 @@ test('O2: the Spanish layer says "Próximamente" in the same three places, and t
   const blob = f => JSON.parse(/<script type="application\/json" id="ao-es">([\s\S]*?)<\/script>/.exec(readFileSync(new URL(f, PUB), 'utf8'))[1]);
   const es = '<span class="soon" data-launch="outreach">Próximamente</span>';
   const home = blob('index.html').filter(e => (e.h || '').includes(es));
-  assert.equal(home.length, 3, 'the scene title, the Pro plan and the list of what Max does');
+  assert.equal(home.length, 2, 'the Pro plan and the list of what Max does (the Only here scene title went with that section)');
   for (const f of ['plumbing.html', 'hvac.html', 'marinas.html']) assert.equal(blob(f).filter(e => (e.h || '').includes(es)).length, 1, f);
   assert.match(readFileSync(new URL('../tools/phone.mjs', import.meta.url), 'utf8'), /c\.key === 'outreach' \? '<span class="soon" data-launch="outreach">Coming soon<\/span>'/);
 });

@@ -115,10 +115,12 @@ test('W5: Google-dependent claims carry a google label, and the combined bullet 
     const photos = f === 'salons' || f === 'restaurants' ? 'your photos' : 'your job photos';
     assert.ok(h.includes('Posts for Google from ' + photos + LABEL), f + ' google photo posts');
     assert.ok(h.includes('Posts for Facebook and Instagram from ' + photos + '<span class="soon" data-launch="meta">Coming soon</span>'), f + ' meta photo posts');
-    assert.ok(h.includes('Google profile kept current, the same details on every listing' + LABEL), f + ' profile line');
+    // Dec 2, 2026: copying the details onto Apple Maps, Bing and Yelp was never built, so no page promises it
+    assert.ok(h.includes('Google profile kept current: hours, holiday hours and photos'), f + ' profile line');
+    assert.doesNotMatch(h, /every listing|Apple Maps, Bing/, f + ' no listing-sync promise');
     assert.match(h, /it comes back as a Google post[^<]*, ready for your OK\. <span class="soon" data-launch="google">Coming soon<\/span>/, f + ' photo to post');
   }
-  assert.ok(en('dental').includes('Google profile kept current, the same details on every listing' + LABEL), 'dental profile line');
+  assert.ok(en('dental').includes('Google profile kept current: hours, holiday hours and photos'), 'dental profile line');
   for (const f of ALL) {
     const h = en(f);
     if (h.includes('id="aos-storm"')) assert.ok(h.includes('<h3>Storm Desk</h3><span class="aos-tag g">Growth</span>' + LABEL), f + ' storm card');

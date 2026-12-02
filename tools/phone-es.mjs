@@ -17,11 +17,6 @@ export const NAV_ES = NAV;
 
 const bub = (k, t) => '<div class="bub ' + k + '">' + t + '</div>';
 const card = (small, b, span, acts) => '<div class="card"><small>' + small + '</small><b>' + b + '</b><span>' + span + '</span>' + (acts ? '<div class="acts"><span>' + acts[0] + '</span><span class="alt">' + acts[1] + '</span></div>' : '') + '</div>';
-const scene = (n, h3, aria, scn, why) => [
-  { s: '#only .onlygrid > .scene:nth-child(' + n + ') h3', h: h3 },
-  { s: '#only .onlygrid > .scene:nth-child(' + n + ') .scn', h: scn, a: { 'aria-label': aria } },
-  { s: '#only .onlygrid > .scene:nth-child(' + n + ') .why', h: why }
-];
 const PLANS = [
   { name: 'Starter', price: F.dollars(F.PLANS.Starter.cents), per: 'Unos $' + F.PLANS.Starter.perDay + ' al día', for: 'Cada reseña contestada. Hasta la del martes.', btn: ['line', 'Empezar con Starter'], items: [
     'Todas las reseñas en un solo lugar, cada una con respuesta', 'Aviso de reseñas malas el mismo día',
@@ -29,7 +24,7 @@ const PLANS = [
     'Su propia app: apruebe respuestas y publicaciones con un toque, vea su mes y escríbanos'] },
   { name: 'Growth', price: F.dollars(F.PLANS.Growth.cents), per: 'Unos $' + F.PLANS.Growth.perDay + ' al día', for: 'A cada cliente se le pide reseña. Cada publicación, escrita. Usted toca OK.', btn: ['primary', 'Empezar con Growth'], items: [
     '<li class="plus">Todo lo de Starter, más:</li>', 'Solicitudes de reseña después de cada trabajo', 'Publicaciones en Facebook e Instagram con sus fotos<span class="soon" data-launch="meta">Próximamente</span>',
-    'Los mismos datos en cada directorio<span class="soon">Próximamente</span>', 'Cada cliente potencial registrado', 'Vigilancia de la competencia',
+    'Cada cliente potencial registrado', 'Vigilancia de la competencia',
     'Storm Desk: cuando llega un aviso del clima a su condado, una publicación queda lista', 'Respuestas a reseñas escritas con su estilo',
     'Lo que dicen de usted los asistentes: una revisión mensual de lo que los asistentes les dicen a los clientes, y corregimos lo que esté mal'] },
   { name: 'Pro', price: F.dollars(F.PLANS.Pro.cents), per: 'Unos $' + F.PLANS.Pro.perDay + ' al día', for: 'Su propio número, y nada se queda sin respuesta.', btn: ['line', 'Empezar con Pro'], note: 'Lo marcado como próximamente se activa en cuanto sale. Los mensajes de texto también necesitan que las compañías telefónicas aprueben el número de su negocio, normalmente unas dos semanas.', items: [
@@ -58,32 +53,6 @@ export const ES_HOME = [
   { s: '#clock .head .eyebrow', h: 'Lo que valió' },
   { s: '#more > .ao-foldbar .ao-ft', h: 'Preguntas y detalles' },
   { s: '#more > .ao-foldbar .ao-fs', h: 'Cada parte en detalle, cómo trabajamos y respuestas a lo que los dueños preguntan primero.' },
-  { s: '#only .head .eyebrow', h: 'Solo aquí' },
-  { s: '#only .head h2', h: 'Siete cosas que nadie más hace.' },
-  { s: '#only .head > p:not(.eyebrow)', h: 'Contestar reseñas y llamadas es lo mínimo. Estas son las partes que construimos porque los negocios pequeños seguían perdiendo los mismos trabajos de la misma manera.' },
-  ...scene(1, 'Pases entre negocios', 'Ejemplo: Max le dice a quien llama que el negocio no hace trabajos eléctricos y lo comunica con Lane Electric, un negocio cercano en Always Open.',
-    bub('in', '¿Ustedes hacen trabajos eléctricos? Se me sigue botando el breaker.') + bub('out', 'Nosotros no hacemos electricidad, pero Lane Electric, a dos millas de aquí, también está en Always Open. ¿Quiere que lo comunique?') + bub('in', 'Sí, por favor.') + bub('sys', 'Comunicado con Lane Electric · 2:14 PM'),
-    'Alguien necesita un trabajo que usted no hace. Max lo comunica con un negocio cercano en Always Open, y ese negocio le puede mandar trabajo a usted. Los dos tienen que activarlo.'),
-  ...scene(2, 'La llamada de los tres días', 'Ejemplo: Max llama a una clienta tres días después de instalar un calentador de agua y ella marca 1 porque todo sigue bien. Cada cliente recibe la solicitud de reseña, conteste lo que conteste.',
-    bub('sys', 'Max llamó a Dana · jueves 11:20 AM') + bub('out', 'Una pregunta rápida: ¿el calentador de agua sigue funcionando bien? Marque 1 si sí, 2 si algo no está bien.') + bub('sys', 'Marcó 1') + card('En su teléfono', 'Dana: el calentador sigue bien', 'Cada cliente recibe la solicitud de reseña, marque lo que marque.'),
-    'Tres días después del trabajo, Max llama al cliente: ¿todo sigue bien? Un no le llega a usted de inmediato, para que lo arregle. Cada cliente recibe la solicitud de reseña, conteste lo que conteste.'),
-  ...scene(3, 'Llamadas de vuelta con hora fija', 'Ejemplo: Max le ofrece a quien llama que el dueño le devuelva la llamada a las 4:15 PM, la persona acepta y el dueño recibe una tarjeta para llamar.',
-    bub('in', '¿Me puede llamar el dueño?') + bub('out', 'Sam está en un trabajo en Greensboro. Lo llama a las 4:15. ¿Le queda bien?') + bub('in', 'A las 4:15 está bien.') + card('En su teléfono', 'Llamar a Priya a las 4:15 PM', 'Se bota el breaker · 478-555-0142', ['Llamar ahora', 'Cambiar hora']),
-    'Se acabó el “alguien le va a llamar”. Max da una hora según su calendario. Si a usted se le pasa, él llama para poner otra.'),
-  ...scene(4, 'Llene mi semana', 'Ejemplo: un mensaje le ofrece a una clienta anterior un espacio libre el jueves, ella contesta SÍ y queda reservado en el calendario.',
-    bub('out', 'Hola Dana, le escribe Sinclair Plumbing. Sam tiene libre el jueves a las 9 AM y pensó en usted por la instalación de su calentador de agua en enero pasado. ¿Lo quiere? Conteste SÍ u otra hora que le convenga.') + bub('in', 'SÍ') + bub('sys', 'Reservado · jueves 9:00 AM · en su Google Calendar'),
-    'El jueves está libre en su calendario. Se lo ofrecemos a clientes anteriores a los que ya les toca y que aceptaron recibir mensajes. El primer sí queda reservado.'),
-  ...scene(5, 'Storm Desk', 'Ejemplo: un aviso de tormenta para el condado de Putnam genera una publicación lista que espera su aprobación.',
-    bub('sys', 'Aviso de tormenta eléctrica severa · condado de Putnam · 3:12 PM') + card('Publicación · esperando su OK', 'Tormenta esta noche en el condado de Putnam', 'Si una rama tumba un cable o se cae un árbol, contestamos el teléfono toda la noche. Cuídense y llámenos en la mañana.', ['Aprobar', 'Editar']),
-    'Donde esté su negocio: cuando hay un aviso del clima en su condado, una publicación queda lista para el día de tormenta. Usted la aprueba desde donde esté.'),
-  ...scene(6, 'Lo que dicen de usted los asistentes', 'Ejemplo: un asistente le da a un cliente un número viejo sacado de Yelp, y la revisión mensual lo detecta y lo corrige.',
-    bub('in', '¿Cuál es el número de Sinclair Plumbing en Eatonton?') + bub('out', '478-555-0100, según Yelp.') + card('La revisión de este mes', 'Teléfono equivocado en Yelp', 'Ese es el número viejo. Lo corregimos en Yelp, y ahora el asistente lo nombra a usted primero entre los plomeros de Eatonton.'),
-    'Los clientes les preguntan a los asistentes a quién llamar. Una vez al mes les preguntamos por usted y corregimos lo que digan mal, desde donde se origine.'),
-  // Outreach (Nov 10, 2026): the call is in English, as the real one is, so its words stay English here
-  ...scene(7, 'Llamadas a otros negocios<span class="soon" data-launch="outreach">Próximamente</span>', 'Ejemplo: Max llama a la línea de negocio de un restaurante de parte de Sinclair Plumbing, dice que es un asistente automático y cómo detener las llamadas, y el restaurante pide que el dueño lo llame.',
-    bub('sys', 'Max llama a la línea de negocio de Ace Diner · martes 10:05 AM') + bub('out', 'Hi, this is Max, an automated assistant calling for Sinclair Plumbing LLC. To stop these calls, say stop or press 9 at any time. We clean restaurant grease lines after closing, before they back up. You can reach Sinclair Plumbing at 478-555-0142. Would you like Sam to give you a call about it?') + bub('in', 'Sure, have him call.') + card('En su teléfono · cliente potencial nuevo', 'Ace Diner quiere una llamada', 'Limpieza de líneas de grasa · 478-555-0181'),
-    'Dele a Max una lista de negocios y una frase sobre lo que usted ofrece. Él llama a sus líneas fijas de negocio entre semana, dice de parte de quién llama y cómo detener las llamadas, y cada sí llega a sus clientes potenciales. Las llamadas son en inglés. Nunca se llama a celulares ni a teléfonos de casa.'),
-  { s: '#only p.sample', h: 'Ejemplos. Los suyos llevan el nombre de su negocio.' },
   { s: '#pricing .head .eyebrow', h: 'Precios' },
   { s: '#pricing .head h2', h: 'Pruébelo un mes. Si no vale la pena, no lo paga.' },
   { s: '#pricing .head > p:not(.eyebrow)', h: 'Sin contrato y sin cargo de instalación. Starter cuesta unos $5 al día. Cancele cuando quiera desde “Your plan and card” en la app, o mande un mensaje de texto o un correo a Chris. Cambie de plan cualquier mes. <a href="#worth" style="color:inherit;text-underline-offset:3px">¿Vale la pena? Haga las cuentas.</a>' },
@@ -245,7 +214,7 @@ export const ES_DOES = [
   { s: '#does .pillar:nth-child(1) ul', h: '<li><b>Max contesta, de día y de noche</b><span>: a su nombre, con los datos que usted aprueba, y le avisa al instante si es urgente</span></li><li><b>Devoluciones a tiempo</b><span>: una hora fija dentro de su horario, no “alguien lo llamará”</span></li><li><b>Inglés y español</b><span>: en todos los planes, sin costo extra</span></li><li><b>Llamadas a otros negocios</b><span>: en Pro, Max llama a los negocios de su lista y les pregunta si quieren saber de usted<span class="soon" data-launch="outreach">Próximamente</span></span></li>' },
   { s: '#does .pillar:nth-child(1) a', h: 'Escúchelo <span aria-hidden="true">&rarr;</span>' },
   { s: '#does .pillar:nth-child(2) h3', h: 'Reseñas y su nombre en internet' },
-  { s: '#does .pillar:nth-child(2) ul', h: '<li><b>Cada reseña respondida</b><span>: con su voz, también las buenas</span></li><li><b>Perfil de Google al día</b><span>: y los mismos datos en cada directorio</span></li><li><b>Vigilancia de la competencia</b><span>: cómo se compara con los negocios cercanos, cuando usted quiera</span></li><li><b>Lo que dicen los asistentes de usted</b><span>: revisado cada mes y corregido donde esté mal</span></li>' },
+  { s: '#does .pillar:nth-child(2) ul', h: '<li><b>Cada reseña respondida</b><span>: con su voz, también las buenas</span></li><li><b>Perfil de Google al día</b><span>: horario, días festivos y fotos</span></li><li><b>Vigilancia de la competencia</b><span>: cómo se compara con los negocios cercanos, cuando usted quiera</span></li><li><b>Lo que dicen los asistentes de usted</b><span>: revisado cada mes y corregido donde esté mal</span></li>' },
   { s: '#does .pillar:nth-child(2) a', h: 'Cómo funciona <span aria-hidden="true">&rarr;</span>' },
   { s: '#does .pillar:nth-child(3) h3', h: 'Seguimientos que no se quedan callados' },
   { s: '#does .pillar:nth-child(3) ul', h: '<li><b>Cotizaciones y facturas</b><span>: con seguimiento el día que usted elija</span></li><li><b>La llamada a los tres días</b><span>: después de cada trabajo; un no le llega a usted de inmediato</span></li><li><b>Solicitudes de reseña</b><span>: a cada cliente después de cada trabajo, más confirmaciones de citas y recordatorios de temporada</span></li>' },

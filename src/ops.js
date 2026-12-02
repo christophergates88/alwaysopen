@@ -101,7 +101,23 @@ export function watched(env, name, p, timeoutMs) {
   return Promise.race([Promise.resolve(p), late])
     // A good run clears the job's alert, so a later new break is said after 3 hours, not held a day.
     .then(r => { clearTimeout(timer); return noteRun(env, name, true, Date.now() - t0, '').then(() => clearAlert(env, 'cron:' + name)).then(() => r); })
-    .catch(e => { clearTimeout(timer); return noteRun(env, name, false, Date.now() - t0, (e && e.message) || e).then(() => opsAlert(env, 'cron:' + name, '', over ? 'timed out after ' + Math.round((timeoutMs || JOB_TIMEOUT_MS) / 60000) + ' minutes' : (e && e.message) || e)); });
+    .catch(async e => {
+      clearTimeout(timer);
+      const why = over ? 'timed out after ' + Math.round((timeoutMs || JOB_TIMEOUT_MS) / 60000) + ' minutes' : (e && e.message) || e;
+      const before = await lastRunOk(env, name);
+      await noteRun(env, name, false, Date.now() - t0, (e && e.message) || e);
+      // Dec 2, 2026: one failed run between good ones is a blip (a database hiccup, a slow outside service), and the next
+      // run 10 minutes later passes on its own. Each blip used to email "A background job crashed", which made a healthy
+      // system look broken (Nov 21-27: five such emails, every one cleared by the next run). Now a 10-minute job alerts
+      // when it fails twice in a row; a single miss still shows on HQ's board and in the 7 AM push. A weekly job, a job
+      // with no good run on record, and a job that hung all still alert the first time.
+      if (before === true && !over && !WEEKLY_JOBS.has(name)) return;
+      return opsAlert(env, 'cron:' + name, '', why);
+    });
+}
+// Whether this job's last recorded run was good: true, false, or null when it has never run.
+async function lastRunOk(env, name) {
+  try { await ensureRuns(env); const r = await env.DB.prepare('SELECT ok FROM cron_runs WHERE name = ?1').bind(name).first(); return r ? !!+r.ok : null; } catch (e) { return null; }
 }
 // Jobs stamped only on Sundays (the weekly cron); every other job is stamped by every 10-minute tick.
 export const WEEKLY_JOBS = new Set(['silence', 'rivals', 'maxweek', 'radar', 'board']);
@@ -331,8 +347,15 @@ export async function recordError(env, route, method, e) {
   const message = scrub((e && e.message) || e).slice(0, 300);
   try { await ensureErrors(env); await env.DB.prepare('INSERT INTO errors (at, route, message, method) VALUES (?1, ?2, ?3, ?4)').bind(new Date().toISOString(), route, message, String(method || '').slice(0, 8)).run(); } catch (x) { /* still alert */ }
   try { await env.DB.prepare('DELETE FROM errors WHERE id < (SELECT MAX(id) FROM errors) - 500').run(); } catch (x) { /* fine */ }
+  // Dec 2, 2026: a passing hiccup in Cloudflare's database (Nov 27: "D1_ERROR: internal error" on /ops/push-queue, which the
+  // Mac reads every minute) is written down but alerts only when the same page hits it again within the hour.
+  if (TRANSIENT_RE.test(message)) {
+    const r = await env.DB.prepare('SELECT COUNT(*) AS n FROM errors WHERE route = ?1 AND at > ?2').bind(route, new Date(Date.now() - 3600e3).toISOString()).first().catch(() => null);
+    if (!r || +r.n < 2) return 'held';
+  }
   return opsAlert(env, 'crash:' + route, '', message + ' (' + method + ' ' + route + ')');
 }
+export const TRANSIENT_RE = /D1_ERROR: internal error|Network connection lost|storage caused object to be reset|D1 DB is overloaded|D1_ERROR: .*(?:timed out|timeout)/i;
 export async function recentErrors(env, n) {
   await ensureErrors(env);
   return ((await env.DB.prepare('SELECT at, route, message, method FROM errors ORDER BY id DESC LIMIT ?1').bind(n || 50).all()).results) || [];

@@ -19,7 +19,7 @@ test('the home page: the day beside the headline, the month, what you control, t
   assert.match(s, /<iframe class="aday-f" src="\/day"/);
   assert.doesNotMatch(s, /\/draft|<!--ao:report-->/);
   const at = id => s.indexOf('id="' + id + '"');
-  const order = ['aday', 'clock', 'yours', 'pricing', 'contact', 'more', 'faq', 'does', 'go', 'try', 'audit', 'only', 'what', 'tap', 'map-feature', 'industries', 'compare', 'rules', 'regulated'].map(at);
+  const order = ['aday', 'clock', 'yours', 'pricing', 'contact', 'more', 'faq', 'does', 'go', 'try', 'audit', 'what', 'tap', 'map-feature', 'industries', 'compare', 'rules', 'regulated'].map(at);
   for (let i = 1; i < order.length; i++) assert.ok(order[i] > order[i - 1] && order[i - 1] > 0, 'order at ' + i);
   assert.equal(at('day'), -1, '"One ordinary day" is the day piece now');
   // everything under Questions and details is folded, and the bar itself folds on a computer too

@@ -72,7 +72,6 @@ rep('Thursday is wide open on Sam’s calendar', 'Thursday is wide open in the s
 rep('your lift is due for its spring service', 'your boat is due for its spring service')
 rep('did the lift repair hold up?', 'did the engine service hold up?', 0)
 rep('the lift is sticking again', 'the engine is running rough again')
-rep('three days after a lift repair job', 'three days after an engine service', 0)
 rep('Our boat lift jammed with the boat on it.', 'Looking at renting a pontoon this weekend.')
 rep('Can someone come this weekend?', 'Do you have one for Saturday? There are eight of us.')
 rep('Sam’s crew can be there at 8 tomorrow. The service call is $125. Want that time?', 'A 24-foot pontoon is open Saturday at 9. A full day is $375, plus fuel. Want it?')
@@ -108,15 +107,12 @@ rep('Greg · 706-555-0148 · Lift repair', 'Greg · 706-555-0148 · Winterizing'
 rep('A jammed lift back in service by noon on a holiday weekend. If yours groans on the way up, have it looked at before the season gets busy. Give us a call.',
     'Fourteen boats winterized this week and tucked in for the season. A few spots are still open for November, so call us before the first hard freeze.')
 
-# ---- the rest of the page
-rep('Four things nobody else does for dock builders and marinas.', 'Four things nobody else does for marinas.')
+# ---- the rest of the page (Dec 2, 2026: the Only here section's four rules went with it; Tap to try it holds those cards)
 # Outreach (Nov 10, 2026): a marina calls companies about team outings, not rental homes about dock repairs
 rep('Lakeside Vacation Rentals', 'Greensboro Engineering', 0)
-rep('a vacation rental company’s business line', 'an engineering firm’s business line')
 rep('We inspect and repair docks for rental homes before the summer season.', 'We host company outings on the lake, with pontoons for teams of ten to forty.', 0)
 rep('Dock inspections · 12 rental homes', 'Team outing · 25 people', 0)
 rep('Max calls the rental managers and lakeside businesses on your list', 'Max calls the companies and event planners on your list')
-rep('the jobs dock builders and marinas kept losing the same way', 'the calls and customers marinas kept losing the same way')
 rep('<h2>Plans for docks and marine</h2>', '<h2>Plans for marinas</h2>')
 rep('A caller needs a boat mechanic, not you?', 'A caller needs a dock builder, not you?')
 rep('Spring launch, winterizing and past-customer reminders', 'Spring launch, winterizing, slip renewal and past-customer reminders')
