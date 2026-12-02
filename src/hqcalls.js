@@ -19,6 +19,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { Speaker, voiceFor, thinkingFor } from './voice.js';
 import { hqEnv } from './hqdb.js';
+import { wallsFor, wallsNow, checkHqCallOut, fallbackFor, sentenceGate, noteHits } from './walls.js';
 
 const SITE = 'https://alwaysopenoffice.com';
 const HOST = 'alwaysopenoffice.com';
@@ -472,14 +473,19 @@ export class HqCallRoom extends DurableObject {
   }
 
   // One reply: Claude writes it, Max's speaker turns it into speech as it comes. A reply their next words overtake is dropped.
+  // Walls (src/walls.js): each sentence is checked before it is spoken; a flagged one becomes one safe line.
   async answer(s, first) {
     const env = this.env, turn = s.turn;
-    const L = { turn, dead: false, ctl: new AbortController(), t0: Date.now() };
+    const L = { turn, dead: false, ctl: new AbortController(), t0: Date.now(), walls: [] };
     L.sp = new Speaker(o => { if (!L.dead) this.out(o); }, 'en-US', { chunk: env.VOICE_CHUNK });
     this.live = L;
+    const C = wallsNow('hq_kv') || await wallsFor(env.DB, 'hq_kv');
+    const wctx = { allowNumbers: [s.number, s.callback].filter(Boolean), family: s.kind === 'family', goal: [s.goal, s.avail].join(' ') };
+    const gate = sentenceGate(t => { if (!L.dead) L.sp.push(t); }, x => checkHqCallOut(C, x, wctx), f => fallbackFor(f, 'hq'), f => { L.walls.push(f); const p = noteHits(env.DB, 'hqcall', f); try { this.ctx.waitUntil(p); } catch (e) { /* runs anyway */ } });
     let raw = '';
     try {
-      raw = await claude(env, systemFor(s), convoFor(s, Date.now(), first), t => { if (!L.dead) L.sp.push(t); }, L.ctl.signal);
+      raw = await claude(env, systemFor(s), convoFor(s, Date.now(), first), t => { if (!L.dead) gate.push(t); }, L.ctl.signal);
+      gate.end();
     } catch (e) {
       if (L.dead) return;
       raw = s.msgs.some(x => x.r === 'a') ? 'Sorry, could you say that again?' : (s.kind === 'family' ? 'Hi, this is Christopher’s automated assistant. He’ll call you back soon. Bye.[END]' : 'Hi, this is an automated assistant calling for Christopher Gates. He’ll call back soon. Goodbye.[END]');
@@ -491,6 +497,7 @@ export class HqCallRoom extends DurableObject {
     const tg = tagsOf(raw);
     const c = (await this.load()) || s;
     if (c.turn !== turn || c.done) return;
+    if (L.walls.length) c.walls = (c.walls || []).concat(L.walls.map(f => ({ i: c.msgs.length, out: f }))).slice(-30);
     if (spokenText) { c.msgs.push({ r: 'a', t: spokenText }); c.spoke = true; }
     if (tg.dtmf) { this.out({ type: 'sendDigits', digits: tg.dtmf }); c.msgs.push({ r: 'a', t: '[pressed ' + tg.dtmf + ']' }); c.spoke = true; }
     if (tg.wait) c.hold = c.hold || Date.now(); else if (spokenText) c.hold = 0;

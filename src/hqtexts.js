@@ -11,8 +11,9 @@
 //              Send button (/hq/t/<token>: one tap sends exactly that text; nothing else can be sent through it).
 //   none     — nothing needs an answer (ok, thanks, a reaction, an ad).
 // Code checks back the model: money, legal and health words in their texts, "is this a bot", an urgent word, his
-// "tell me" list and the reply limits (4 an hour to one person, 60 a day) always mean escalate,
-// and a reply that mentions AI, an assistant, a link or a dollar amount is never sent.
+// "tell me" list and the reply limits always mean escalate, and the walls (src/walls.js, the same rules as the Mac's
+// lab/walls.py) read their texts and the reply before anything goes out. The word lists and the limits are not in this
+// public code: they live in Gates HQ's private database (hq_kv 'walls'); without them nothing is answered on its own.
 // "Text for me" jobs (he asks on his page; hq_text_out kind 'job') go out after he taps Send; the replies are then
 // carried toward his goal the same way, with one push when it's settled.
 // Settings live in hq_kv 'textpilot' {mode: 'on' | 'shadow' | 'off', wait, tell: [phone], skip: [phone], about, routine};
@@ -23,20 +24,12 @@
 // left waiting overnight. Two of his wife's texts went unanswered the first night under the old "anything involving
 // his wife or son is his" rule.
 import { familyList, familyOf, ph10, eastern } from './hqcalls.js';
+import { wallsFor, checkText, has } from './walls.js';
 
 const MODEL = 'claude-sonnet-5-5';
-const PER_HOUR = 4, PER_DAY = 60;
 const LINK_HOURS = 48;
 const SITE = 'https://alwaysopenoffice.com';
 
-const MONEY = /\$\s?\d|\b\d[\d,.]*\s?(dollars|bucks)\b|\b(venmo|cash ?app|zelle|paypal|apple cash|pay|pays|paying|payment|payments|paid|owe|owes|owed|owing|loan|loans|borrow|lend|money|cash|invoice|deposit|refund|price|prices|cost|costs|quote|bank|credit card|debit|rent|mortgage|afford|cheaper|expensive)\b/i;
-const MONEY_CS = /\bbills?\b/;   // lowercase only: "Bill" is a name
-const LEGAL = /\b(lawyers?|attorneys?|court|judge|sue|sued|sues|suing|lawsuit|legal|police|cops?|sheriff|arrest(ed)?|warrant|citation|subpoena|custody|divorce|contracts?|notary|notarize|lease|insurance claim|claim number|adjuster|deductible|liability)\b/i;
-const HEALTH = /\b(hospital|emergency room|urgent care|doctors?|dr\.|clinic|pediatrician|nurse|sick|fever|flu|covid|virus|strep|infection|injury|injured|injuries|hurt|hurts|bleeding|surgery|meds|medicine|medication|prescription|pharmacy|pregnant|pregnancy|diagnos\w*|cancer|therapy|therapist|ambulance|died|passed away|funeral|obituary|stroke|heart attack|seizure|vomit\w*|throwing up|allerg\w*|pain|x-ray|mri|biopsy)\b/i;
-const HEALTH_CS = /\bER\b/;
-const URGENT = /\b(911|emergency|ambulance|accident|crash|crashed|on fire|help me|call me (now|asap|right now)|urgent|asap)\b/i;
-const IDENTITY = /\b(is this (really )?(chris|christopher|you)|are you (a )?(bot|robot|ai)|is this (a )?(bot|robot|ai)|who is this|who's this|are you real)\b/i;
-const BAD_REPLY = /\b(ai|a\.i\.|artificial intelligence|assistant|automated|bot|language model|claude|chatgpt)\b|https?:|www\.|\$\s?\d/i;
 
 const ready = new WeakSet();
 export async function ensureHqTexts(env) {
@@ -60,19 +53,26 @@ export async function settingsOf(env) {
 const keyOf = h => ph10(h) || String(h || '').toLowerCase().trim();
 const randTok = () => [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
 
-// Code's own reading of their new texts: these always go to him, whatever the model says.
-export function flagsOf(texts) {
-  const t = (texts || []).join('\n');
+// Code's own reading of their new texts: these always go to him, whatever the model says. C: the rules (walls.js
+// compile of hq_kv 'walls'). Without them every text goes to him.
+export function flagsOf(texts, C) {
+  if (!C || !C.loaded) return { force: ['checks unavailable'], urgent: false };
+  const t = [(texts || []).join('\n')];
   const f = [];
-  if (MONEY.test(t) || MONEY_CS.test(t)) f.push('money');
-  if (LEGAL.test(t)) f.push('legal');
-  if (HEALTH.test(t) || HEALTH_CS.test(t)) f.push('health');
-  if (IDENTITY.test(t)) f.push('identity');
-  return { force: f, urgent: URGENT.test(t) };
+  if (has(C, 'hq_money', t) || has(C, 'hq_money_cs', t)) f.push('money');
+  if (has(C, 'hq_legal', t)) f.push('legal');
+  if (has(C, 'hq_health', t) || has(C, 'hq_health_cs', t)) f.push('health');
+  if (has(C, 'hq_identity', t)) f.push('identity');
+  return { force: f, urgent: has(C, 'hq_urgent', t) };
 }
-export function replyOk(r) {
+export function replyOk(r, C) {
   const t = String(r || '').trim();
-  return !!t && t.length <= 320 && !BAD_REPLY.test(t);
+  return !!t && t.length <= 320 && !!(C && C.loaded) && !has(C, 'hq_bad_reply', [t]);
+}
+// The reply limits, from the private rules (none loaded: no automatic replies at all).
+export function limitsOf(C) {
+  const l = (C && C.limits && C.limits.hqtext) || {};
+  return { hour: Number.isFinite(+l.perHour) ? +l.perHour : 0, day: Number.isFinite(+l.perDay) ? +l.perDay : 0 };
 }
 
 const SYS = `You handle Christopher Gates's incoming text messages while he's busy. You write AS him, from his own phone: the other person sees a normal text from Christopher. US Eastern time. ABOUT HIM (who he is, his family, his work) comes with each message.
@@ -168,13 +168,15 @@ export async function decide(env, chat, h) {
   if (!fresh.length) return out;
   if (st.skip.includes(ph10(handle))) { out.why = 'on his leave-alone list'; return out; }
   // what code decides before the model
-  const fl = flagsOf(fresh);
+  const C = h.walls || await wallsFor(env.DB, 'hq_kv');
+  const lim = limitsOf(C);
+  const fl = flagsOf(fresh, C);
   const hold = [];
   if (!chat.known && !job) hold.push('not in his contacts');
   if ((fam && fam.texts === 'tell') || st.tell.includes(ph10(handle))) hold.push('he answers this person himself');
   if (fl.force.length) hold.push(fl.force.join(', '));
-  if (h.replies && h.replies.hour >= PER_HOUR) hold.push('a lot of back-and-forth this hour');
-  if (h.replies && h.replies.day >= PER_DAY) hold.push('the daily limit of answers');
+  if (h.replies && h.replies.hour >= lim.hour) hold.push('a lot of back-and-forth this hour');
+  if (h.replies && h.replies.day >= lim.day) hold.push('the daily limit of answers');
   const who = fam ? `${name}, his ${fam.relation || 'family member'}` : chat.known ? `${name} (in his contacts)` : `${handle} (not in his contacts)`;
   const e = eastern(now);
   const user = `NOW: ${e.wd} ${e.date}, ${e.clock} Eastern.\nFROM: ${who}\n` + (st.about ? `\nABOUT HIM: ${st.about}\n` : '') + `\nHIS SCHEDULE:\n${schedText(h.day, h.cal, h.plans, now, st.routine)}\n` +
@@ -194,10 +196,19 @@ export async function decide(env, chat, h) {
   out.urgent = !!d.urgent || fl.urgent;
   out.done = !!d.done && !!job;
   if (out.action === 'reply' && hold.length) { out.action = 'escalate'; if (!out.suggest) out.suggest = out.reply; out.why = hold.join('; '); }
-  if (out.action === 'reply' && !replyOk(out.reply)) { out.action = 'escalate'; if (!out.suggest && !/\b(ai|assistant|automated|bot)\b/i.test(out.reply)) out.suggest = out.reply; out.why = 'the reply did not pass the checks'; }
+  if (out.action === 'reply' && !replyOk(out.reply, C)) { out.action = 'escalate'; if (!out.suggest && !/\b(ai|assistant|automated|bot)\b/i.test(out.reply)) out.suggest = out.reply; out.why = 'the reply did not pass the checks'; }
+  // The walls (the same rules as the Mac's): their texts and the reply, disguises undone. A flag hands it to him, with
+  // the model's words as a suggestion only when those words pass on their own.
+  if (out.action === 'reply') {
+    const wf = checkText(C, fresh, out.reply, { family: !!fam });
+    if (wf.length) {
+      out.action = 'escalate'; out.wall = wf; out.why = 'walls: ' + wf.join(', ');
+      if (!out.suggest && !wf.some(x => /_in_reply$/.test(x))) out.suggest = out.reply;
+    }
+  }
   if (out.action === 'none' && (fl.force.length || fl.urgent) && chat.known) { out.action = 'escalate'; out.why = out.why || fl.force.concat(fl.urgent ? ['urgent'] : []).join(', '); }
   if (out.urgent && out.action !== 'escalate') { out.action = 'escalate'; if (!out.suggest) out.suggest = out.reply; }
-  if (out.action === 'escalate') { out.reply = ''; if (!out.tell) out.tell = `${name} texted you: “${fresh[fresh.length - 1].slice(0, 120)}”`; if (!replyOk(out.suggest)) out.suggest = ''; }
+  if (out.action === 'escalate') { out.reply = ''; if (!out.tell) out.tell = `${name} texted you: “${fresh[fresh.length - 1].slice(0, 120)}”`; if (!replyOk(out.suggest, C)) out.suggest = ''; }
   if (out.action !== 'reply') out.reply = '';
   if (!out.why) out.why = out.category;
   // People on his tell-me list: their texts already reach him, so no push of our own
@@ -266,7 +277,7 @@ export async function handleHqTextQueue(req, env, json) {
     const rows = ((await env.DB.prepare("SELECT id, kind, handle, name, body FROM hq_text_out WHERE (status = 'approved' OR (status = 'sending' AND sent_at < ?1)) AND at >= ?2 ORDER BY id LIMIT 10").bind(lease, new Date(now - LINK_HOURS * 3600e3).toISOString()).all()).results) || [];
     if (rows.length) await env.DB.batch(rows.map(r => env.DB.prepare("UPDATE hq_text_out SET status = 'sending', sent_at = ?1 WHERE id = ?2").bind(iso, r.id)));
     await env.DB.prepare("INSERT OR REPLACE INTO hq_kv (k, at, v) VALUES ('mac-seen', ?1, '{}')").bind(iso).run().catch(() => {});
-    const fast = (await familyList(env)).flatMap(p => (p.phones || []).map(ph10)).filter(Boolean);   // family: answered after 2 minutes, and until midnight
+    const fast = (await familyList(env)).flatMap(p => (p.phones || []).map(ph10)).filter(Boolean);   // family: the Mac's shorter wait
     return json({ ok: true, settings, fast, out: settings.mode === 'off' ? rows.filter(r => r.kind !== 'suggest') : rows });
   }
   if (req.method !== 'POST') return json({ ok: false }, 404);

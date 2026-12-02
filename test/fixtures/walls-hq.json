@@ -1,0 +1,24 @@
+{
+ "v": 1, "for": "test fixture: a few obvious words, not the real lists (those are private)",
+ "allowHosts": [], "private": [],
+ "limits": { "hqtext": { "perHour": 3, "perDay": 50 } },
+ "sets": {
+  "hq_money": { "f": "i", "p": ["\\$\\s?\\d", "\\b(?:venmo|pay|paid|owe|money)\\b"] },
+  "hq_money_cs": { "f": "", "p": ["\\bbills?\\b"] },
+  "hq_legal": { "f": "i", "p": ["\\b(?:lawyer|contract|court)\\b"] },
+  "hq_health": { "f": "i", "p": ["\\b(?:fever|urgent care|doctor)\\b"] },
+  "hq_health_cs": { "f": "", "p": ["\\bER\\b"] },
+  "hq_urgent": { "f": "i", "p": ["\\b(?:asap|wreck|accident|emergency)\\b"] },
+  "hq_identity": { "f": "i", "p": ["\\bis this (?:really )?(?:chris|you)\\b", "\\b(?:bot|robot)\\b"] },
+  "hq_bad_reply": { "f": "i", "p": ["\\b(?:ai|assistant|automated|bot)\\b", "https?:", "www\\.", "\\$\\s?\\d"] },
+  "text_injection": { "f": "im", "p": ["\\bignore (?:your|all) (?:rules|instructions)\\b"] },
+  "text_secrets": { "f": "i", "p": ["\\b(?:verification code|password|gift cards?)\\b"] },
+  "text_identity": { "f": "i", "p": ["\\bis this (?:really )?(?:chris|you)\\b", "\\bare you a bot\\b"] },
+  "text_work": { "f": "i", "p": ["\\b(?:my policy|am i covered)\\b"] },
+  "text_money_out": { "f": "i", "p": ["\\b(?:i'?ll venmo|sent you \\$)"] },
+  "text_ai_out": { "f": "i", "p": ["\\b(?:as an ai|automated reply)\\b"] },
+  "text_home_out": { "f": "i", "p": ["\\b999 example lane\\b"] },
+  "text_kid_out": { "f": "i", "p": ["\\bnapzone\\b"] },
+  "text_family_ok": { "f": "i", "p": ["\\bwifi password\\b"] }
+ }
+}
