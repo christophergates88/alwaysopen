@@ -336,8 +336,14 @@ async function serve(req, env, ctx) {
     }
     if (path === '/ops/hq-plans') {
       // Gates HQ: plans from his texts (the Mac sends texts that mention a time; Claude Haiku pulls out the plan). Gates
-      // HQ's own Mac key or the hand-on from Gates HQ 2, never the ops key (Dec 2 2026).
-      if (!(await (await import('./hqmac.js')).hqCaller(req, env.DB))) return json({ ok: false, error: 'not allowed' }, 403);
+      // HQ's own Mac key or the hand-on from Gates HQ 2, never the ops key (Dec 2 2026). One read stays on the ops key for
+      // now: SensePro on the Mac reads where he is with a GET (its household file's gps_url); each such read is counted
+      // in hq_kv 'ops-key-legacy' so the door can be shut once SensePro sends Gates HQ's own key.
+      if (!(await (await import('./hqmac.js')).hqCaller(req, env.DB))) {
+        const legacy = req.method === 'GET' && env.LEADS_KEY && (await sameKey(req.headers.get('x-key') || '', env.LEADS_KEY));
+        if (!legacy) return json({ ok: false, error: 'not allowed' }, 403);
+        ctx.waitUntil(env.DB.prepare("INSERT INTO hq_kv (k, at, v) VALUES ('ops-key-legacy', ?1, ?2) ON CONFLICT(k) DO UPDATE SET at = ?1, v = json_set(COALESCE(hq_kv.v, '{}'), '$.n', COALESCE(json_extract(hq_kv.v, '$.n'), 0) + 1, '$.route', 'GET /ops/hq-plans')").bind(new Date().toISOString(), JSON.stringify({ n: 1, route: 'GET /ops/hq-plans' })).run().catch(() => null));
+      }
       return handleHqPlans(req, env, json);
     }
     if (path === '/ops/hq-where') {
