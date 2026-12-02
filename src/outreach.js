@@ -584,8 +584,13 @@ export async function outreachCron(env, now, opts) {
     }
     // Twilio decides person or machine quickly (Max's first words must start within two seconds of their hello); a
     // receptionist's longer greeting still counts as a person
+    const { lineTypeOf } = await import('./callrules.js');
     const d = await dialOut(env, { number: r.number }, r.phone, '/voice/or/' + env.VOICE_KEY + '?id=' + r.id, '/voice/orstatus/' + env.VOICE_KEY + '?id=' + r.id,
-      { MachineDetectionSpeechThreshold: '3000', MachineDetectionSpeechEndThreshold: '900' });
+      { MachineDetectionSpeechThreshold: '3000', MachineDetectionSpeechEndThreshold: '900' },
+      { kind: 'outreach', now, client_id: r.client_id, consent: 0, lineType: lineTypeOf(lk.type, lk.callerType), onNationalDnc: dnc !== 'clean', dncFresh: dncOn, stateSkipped: !!blockedState(r.phone) });
+    // the calling rules said "not yet" (another call is still going from this line, or their hours): nothing is spent, and
+    // this client's line waits for the next run
+    if (!d.ok && d.later) { cl.tick = Infinity; continue; }
     await env.DB.prepare("UPDATE outreach_lists SET attempts = attempts + 1, last_called = ?1, status = ?2, result = ?3, checked_at = ?1 WHERE id = ?4").bind(at, d.ok ? 'called' : 'ready', d.ok ? 'dialed' : d.why, r.id).run();
     // the record of the call, kept for good: the exact words, every check and when it ran
     await env.DB.prepare('INSERT OR REPLACE INTO outreach_calls (sid, client_id, row_id, phone, from_number, at, local_time, legal, callback, pitch, script, terms_version, line_type, caller_type, caller_name, lookup_at, dnc, dnc_at, placed) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)')

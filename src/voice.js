@@ -124,6 +124,11 @@ export async function handleVoice(req, env, ctx, url) {
   if (body.length > 20000) return txt('Too large', 413);
   const form = new URLSearchParams(body);
   if (env.TWILIO_AUTH_TOKEN && !(await twilioSigOk(env.TWILIO_AUTH_TOKEN, url.href, form, req.headers.get('x-twilio-signature')))) return txt('Forbidden', 403);
+  // Any outbound call's final status frees its calling line for the next one (callbacks.js dialDone, "one at a time").
+  if (/status$/.test(kind) && form.get('CallSid') && /^(completed|busy|no-answer|failed|canceled)$/.test(String(form.get('CallStatus') || ''))) {
+    const cb = await import('./callbacks.js');
+    ctx.waitUntil(cb.dialDone(/^hq/.test(kind) ? (await import('./hqdb.js')).hqEnv(env) : env, form.get('CallSid'), form.get('CallStatus')).catch(() => {}));
+  }
   try {
     if (kind === 'sms') return await handleSms(req, env, form, true);
     // Gates HQ calls for Christopher (hqcalls.js): the call he approved, its relay ending, its result, and his calls line.

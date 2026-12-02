@@ -20,6 +20,10 @@ globalThis.setTimeout = (fn, ms, ...a) => { const t = realSetTimeout(fn, ms, ...
 export function makeDB(schemaFile) {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync(schemaFile || join(ROOT, 'test', 'fixtures', 'schema.sql'), 'utf8'));
+  // The private rules' stand-in (Dec 2 2026): made-up call limits, so the calling rules (callrules.js) can run. The real
+  // numbers and word lists are private; test/walls.test.js and the private red team cover the walls themselves.
+  db.exec("CREATE TABLE IF NOT EXISTS lab_kv (k TEXT PRIMARY KEY, at TEXT, v TEXT);");
+  db.prepare("INSERT OR IGNORE INTO lab_kv (k, at, v) VALUES ('walls', 'test', ?)").run(readFileSync(join(ROOT, 'test', 'fixtures', 'call-limits.json'), 'utf8'));
   const isRead = sql => /^\s*(select|with|pragma|explain)/i.test(sql) || /\bRETURNING\b/i.test(sql);   // D1 answers rows for RETURNING too
   const clean = args => args.map(v => {
     if (v === undefined) throw new Error('D1_TYPE_ERROR: Type \'undefined\' not supported for value \'undefined\'');

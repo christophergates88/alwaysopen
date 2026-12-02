@@ -354,7 +354,9 @@ export async function placeCall(env, line, row, kind, extra) {
   if (!callHoursOk(tz, Date.now(), row.phone)) return { ok: false, why: 'after hours' };
   if ((+row.attempts || 0) >= 2) return { ok: false, why: 'tried twice' };
   const q = new URLSearchParams({ id: String(row.id), k: kind, n: extra && extra.newText ? extra.newText : '' });
-  const d = await dialOut(env, line, row.phone, '/voice/out/' + env.VOICE_KEY + '?' + q.toString(), '/voice/outstatus/' + env.VOICE_KEY + '?id=' + row.id);
+  // they asked for this call back on this matter: their express consent (TCPA), the one kind of consent a call-back needs
+  const d = await dialOut(env, line, row.phone, '/voice/out/' + env.VOICE_KEY + '?' + q.toString(), '/voice/outstatus/' + env.VOICE_KEY + '?id=' + row.id, null, { kind: 'callback', client_id: line.client_id, consent: 1 });
+  if (!d.ok && d.later) return d;   // not yet (another call going, or their hours): no try is spent
   await env.DB.prepare("UPDATE callbacks SET attempts = attempts + 1, last_result = ?1 WHERE id = ?2").bind(d.ok ? 'calling' : 'failed: ' + String(d.why || '').slice(0, 80), row.id).run().catch(() => {});
   if (!d.ok) return d;
   const j = { sid: d.sid };
@@ -362,19 +364,91 @@ export async function placeCall(env, line, row, kind, extra) {
   return { ok: true, sid: j.sid };
 }
 
-// The one door for an outbound call. Callers check the rules first (asked for it, hours, attempts, opt-out, regulated).
-// extra: more Twilio call settings for one kind of call (Outreach tunes the person-or-machine check).
-export async function dialOut(env, line, to, path, statusPath, extra) {
-  const form = new URLSearchParams(Object.assign({ To: to, From: line.number, Url: SITE + path, Method: 'POST', StatusCallback: SITE + statusPath, StatusCallbackMethod: 'POST', Timeout: '25', MachineDetection: 'Enable' }, extra || {}));
+// The one door for an outbound call. Callers check their own rules first (asked for it, attempts, regulated); then the
+// proven calling rules (src/callrules.js mayDial, proofs/prove.mjs) decide here, for every call, with no way around them:
+// the callee's local hours and their state's, every opt-out list, consent for an artificial voice to a cell phone, the
+// daily and per-number caps, one call at a time, and the notice first. gate: { kind, client_id, consent, lineType,
+// onNationalDnc, dncFresh, stateSkipped, optList }. A call with no gate is never placed.
+// extra: more Twilio call settings for one kind of call (Outreach tunes the person-or-machine check; null removes one).
+export async function dialOut(env, line, to, path, statusPath, extra, gate) {
+  if (!gate || !gate.kind) return { ok: false, why: 'no calling rules for this call' };
+  const d = await dialGate(env, Object.assign({ to, from: line.number }, gate), gate.now);
+  if (!d.ok) { if (globalThis.process && process.env.DIAL_DEBUG) console.error('DIAL HELD', gate.kind, to, d.why); return { ok: false, why: 'held by the calling rules: ' + d.why.join('; '), rules: d.why, later: d.later }; }
+  const base = { To: to, From: line.number, Url: SITE + path, Method: 'POST', StatusCallback: SITE + statusPath, StatusCallbackMethod: 'POST', Timeout: '25', MachineDetection: 'Enable' };
+  const all = Object.assign(base, extra || {});
+  for (const k of Object.keys(all)) if (all[k] == null) delete all[k];
+  const form = new URLSearchParams(all);
   let r, j = {};
   try {
     r = await fetch(TWILIO + env.TWILIO_ACCOUNT_SID + '/Calls.json', { method: 'POST', headers: { Authorization: 'Basic ' + btoa(env.TWILIO_ACCOUNT_SID + ':' + env.TWILIO_AUTH_TOKEN), 'content-type': 'application/x-www-form-urlencoded' }, body: form.toString() });
     j = await r.json().catch(() => ({}));
   } catch (e) { return { ok: false, why: 'Twilio unreachable' }; }
   if (!r.ok || !j.sid) return { ok: false, why: String(j.message || ('Twilio answered ' + r.status)).slice(0, 120) };
+  await logDial(env, gate, line.number, to, j.sid, gate.now);
   return { ok: true, sid: j.sid };
 }
 export { callOptedOut, fmtPhone, xml, xa };
+
+// ---------- the facts the calling rules need ----------
+// dial_log: every call placed (kept like the call records), for the daily and per-number counts and "one at a time".
+const dialReady = new WeakSet();
+export async function ensureDialLog(env) {
+  if (dialReady.has(env.DB)) return;
+  await env.DB.batch([
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS dial_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, kind TEXT NOT NULL, client_id TEXT DEFAULT '', from_num TEXT DEFAULT '', to10 TEXT NOT NULL, sid TEXT DEFAULT '', done INTEGER DEFAULT 0)"),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS dial_log_to ON dial_log (to10, at)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS dial_log_from ON dial_log (from_num, done, at)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS dial_log_sid ON dial_log (sid)')
+  ]);
+  dialReady.add(env.DB);
+}
+async function logDial(env, gate, from, to, sid, now) {
+  try {
+    await ensureDialLog(env);
+    await env.DB.prepare('INSERT INTO dial_log (at, kind, client_id, from_num, to10, sid) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(new Date(now || Date.now()).toISOString(), gate.kind, gate.client_id || '', String(from || ''), ph10(to), sid || '').run();
+    const { sealRecord } = await import('./ledger.js');
+    await sealRecord(env, { at: now, kind: 'call_placed', client_id: gate.client_id || '', phone: to, body: { call_kind: gate.kind, from: String(from || ''), sid, consent: +gate.consent || 0, line_type: gate.lineType == null ? 0 : +gate.lineType } });
+  } catch (e) { /* the call is placed; the count catches up from Twilio's own log */ }
+}
+// Twilio's status callback for any outbound call: a finished call frees its line for the next one.
+export async function dialDone(env, sid, status) {
+  if (!sid || !/^(completed|busy|no-answer|failed|canceled)$/.test(String(status || ''))) return;
+  try { await ensureDialLog(env); await env.DB.prepare('UPDATE dial_log SET done = 1 WHERE sid = ?1').bind(String(sid)).run(); } catch (e) { /* the 15-minute window frees it anyway */ }
+}
+async function anyOptOut(env, lists, phone) {
+  const p10 = ph10(phone);
+  if (!p10) return true;
+  for (const cid of lists) if (await callOptedOut(env, cid, phone)) return true;
+  return false;
+}
+// The decision for one call, with every fact it was made on (for the record). Never throws: no facts, no call.
+export async function dialGate(env, g, now) {
+  try {
+    const { factsFor, decide } = await import('./callrules.js');
+    const { holiday } = await import('./outreach.js');
+    await ensureDialLog(env);
+    const at = now || Date.now(), dayAgo = new Date(at - 864e5).toISOString(), to10 = ph10(g.to);
+    // the caps live in the private rules (walls.js loads them with the walls): none loaded, no call this tick
+    const { wallsFor } = await import('./walls.js');
+    const W = await wallsFor(env.DB, g.kind === 'hq' ? 'hq_kv' : 'lab_kv');
+    const caps = g.caps || (W.limits && W.limits.calls && W.limits.calls[g.kind]) || null;
+    if (!caps) return { ok: false, why: ['the call limits are not loaded'], later: true };
+    const optedOut = await anyOptOut(env, [...new Set([g.client_id, 'always-open', g.optList].filter(Boolean))], g.to);
+    const placedToday = ((await env.DB.prepare('SELECT COUNT(*) AS n FROM dial_log WHERE kind = ?1 AND client_id = ?2 AND at > ?3').bind(g.kind, g.client_id || '', dayAgo).first()) || {}).n || 0;
+    const toNumber24h = ((await env.DB.prepare('SELECT COUNT(*) AS n FROM dial_log WHERE to10 = ?1 AND at > ?2').bind(to10, dayAgo).first()) || {}).n || 0;
+    // one call at a time from a line: calls to customers wait for each other; an owner's own urgent ring waits only for
+    // another ring to the owner, never for a customer call (the rule holds for each of the two, proofs/prove.mjs)
+    const selfKinds = "('owner', 'interview')", self = g.kind === 'owner' || g.kind === 'interview';
+    const liveNow = ((await env.DB.prepare('SELECT COUNT(*) AS n FROM dial_log WHERE from_num = ?1 AND done = 0 AND at > ?2 AND kind ' + (self ? 'IN ' : 'NOT IN ') + selfKinds).bind(String(g.from || ''), new Date(at - 15 * 60e3).toISOString()).first()) || {}).n || 0;
+    const facts = factsFor({ kind: g.kind, to: g.to, at, consent: g.consent, lineType: g.lineType, optedOut, placedToday, toNumber24h, liveNow,
+      onNationalDnc: g.onNationalDnc, dncFresh: g.dncFresh, stateSkipped: g.stateSkipped, caps, isHoliday: holiday, zones: zonesOfNumber,
+      local: (tz, t) => { const l = local(tz, t); return { hour: l.hour, minute: l.minute, wd: l.wd, ymd: l.day }; } });
+    const d = decide(facts);
+    // hours and "another call is going" pass on their own: the caller tries again on a later tick
+    d.later = !d.ok && d.why.every(w => /calling hours|still going|time zone/.test(w));
+    return Object.assign(d, { facts });
+  } catch (e) { return { ok: false, why: ['the calling rules could not run (' + String((e && e.message) || e).slice(0, 80) + ')'], later: true }; }
+}
 
 const xa = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const xml = s => new Response('<?xml version="1.0" encoding="UTF-8"?><Response>' + s + '</Response>', { headers: { 'content-type': 'text/xml' } });

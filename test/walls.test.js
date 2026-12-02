@@ -112,6 +112,7 @@ test('walls: rules load from the private row, a broken set is left out, and the 
   const H = await import('./rehearsal/harness.js');
   const DB = H.makeDB();
   W._resetWalls();
+  await DB.prepare("DELETE FROM lab_kv WHERE k = 'walls'").run();
   assert.equal((await W.wallsFor(DB, 'lab_kv', 1)).loaded, false, 'no row: structural checks only');
   await DB.prepare('INSERT INTO lab_kv (k, at, v) VALUES (?1, ?2, ?3)').bind('walls', 'now', JSON.stringify(Object.assign({}, FIXTURE, { sets: Object.assign({}, FIXTURE.sets, { broken: { f: 'i', p: ['(unclosed'] } }) }))).run();
   const L = await W.wallsFor(DB, 'lab_kv', 400e3);
@@ -136,7 +137,7 @@ test('walls on a live call: a price nobody wrote down and a card number become o
   env.CALLROOM = H.makeNamespace(V.CallRoom, env);
   await CB.ensureLineTz(env);
   await DB.prepare('CREATE TABLE IF NOT EXISTS lab_kv (k TEXT PRIMARY KEY, at TEXT, v TEXT)').run();
-  await DB.prepare("INSERT INTO lab_kv (k, at, v) VALUES ('walls', 'now', ?1)").bind(JSON.stringify(FIXTURE)).run();
+  await DB.prepare("INSERT OR REPLACE INTO lab_kv (k, at, v) VALUES ('walls', 'now', ?1)").bind(JSON.stringify(FIXTURE)).run();
   await DB.prepare("INSERT INTO app_clients (client_id, code_hash, business, active, tier) VALUES ('c1', ?1, 'Quillen Plumbing', 1, 'Pro')").bind(createHash('sha256').update('q'.repeat(32)).digest('hex')).run();
   await DB.prepare("INSERT INTO voice_lines (number, client_id, business, on_air, industry, town, updated, facts) VALUES (?1, 'c1', 'Quillen Plumbing', 1, 'plumbing', 'Eatonton, GA', 'now', ?2)")
     .bind(LINE, JSON.stringify({ prices: 'Service call $89.' })).run();

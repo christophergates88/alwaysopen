@@ -1,0 +1,1 @@
+{"v": 1, "for": "tests: made-up call limits (the real ones are private)", "sets": {}, "limits": {"calls": {"callback": {"cap": 30, "per": 3}, "outcall": {"cap": 30, "per": 3}, "owner": {"cap": 20, "per": 5}, "checkin": {"cap": 30, "per": 2}, "interview": {"cap": 5, "per": 4}, "outreach": {"cap": 60, "per": 2}, "hq": {"cap": 7, "per": 3}}, "hqtext": {"perHour": 3, "perDay": 50}}}

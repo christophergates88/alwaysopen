@@ -103,7 +103,7 @@ export function sensitiveNumbers(text, allow, runs) {
   const hits = new Set();
   if (/\b\d{3}[- ]\d{2}[- ]\d{4}\b/.test(s)) { hits.add('ssn'); s = s.replace(/\b\d{3}[- ]\d{2}[- ]\d{4}\b/g, ' '); }
   for (const m of s.matchAll(/(?<![\w:.$])(?:\d[ -]?){13,19}(?![\d:])/g)) { const d = m[0].replace(/\D/g, ''); if (d.length >= 13 && d.length <= 19 && luhn(d)) hits.add('card'); }
-  // a run of 6 or more digits, however it is grouped ("478 365 2533", "4-7-8"), that isn't an allowed phone number
+  // a run of 6 or more digits, however it is grouped ("478 555 0199", "4-7-8"), that isn't an allowed phone number
   for (const m of s.matchAll(/(?<![\d:$.,/])\d(?:[ \-]?\d){5,}(?![\d:,/]|\.\d)/g)) {
     const d = m[0].replace(/\D/g, '');
     if (d.length < 6) continue;

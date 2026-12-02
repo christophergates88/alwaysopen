@@ -6,16 +6,20 @@
 // pings /ops/hq-call-tick; the 10-minute cron is the backup) this dials from his own calls line, a Twilio number just
 // for Gates HQ (anyone who calls it back rings his cell), and puts the call on ConversationRelay with Max's voice
 // (ElevenLabs) and Deepgram Flux listening, so it talks the way Max does: quick, natural turns that can be interrupted.
-// Claude runs the conversation in an HqCallRoom (one Durable Object per call). It lets whoever answers speak first (or
-// speaks after a short silence), says up front it is an automated assistant calling for Christopher Gates and that the
-// call may be recorded, works toward his one goal using his free times, presses keys on phone menus, holds, leaves a
-// voicemail, gives the callback number, and repeats back what was agreed. When the call ends, the result goes on the
+// Claude runs the conversation in an HqCallRoom (one Durable Object per call). Since Dec 2 2026 the call opens with the
+// notice before anything the callee says is captured (the FCC's rules for an artificial voice, and the states where
+// everyone on a call must agree to recording): who is calling, that it is automated and may be recorded, and his
+// callback number. Words heard while the notice plays are not kept. Then it works toward his one goal using his free
+// times, presses keys on phone menus, holds, leaves a voicemail, and repeats back what was agreed. When the call ends, the result goes on the
 // row (Done for you on his page), anything booked goes into his day (hq_plans), and his phone gets one push.
 //
 // Rules every call keeps: only a number he approved (each call is one tap); a business, or family on his OK-to-call list
-// (hq_kv 'family'); never his own number; 8 AM to 8 PM Eastern; at most 8 calls a day, one at a time, 10 minutes at
-// most. It never gives card or account numbers, never pays or agrees to pay, never claims to be a person, and "don't
-// call" is kept for good (call_optout). If a private person answers a business call, it apologizes and ends.
+// (hq_kv 'family'); never his own number; 10 minutes at most. Every dial goes through the proven calling rules
+// (callrules.js via callbacks.js dialOut): the callee's own local hours and their state's, the daily cap and one call at
+// a time (the numbers live in the private rules), consent on record for a cell phone or a line of unknown kind, and
+// "don't call" kept for good (call_optout). The walls (walls.js) check every sentence before it is spoken: it never
+// gives card or account numbers, never pays or agrees to pay, never claims to be a person. If a private person answers
+// a business call, it apologizes and ends.
 import { DurableObject } from 'cloudflare:workers';
 import { Speaker, voiceFor, thinkingFor } from './voice.js';
 import { hqEnv } from './hqdb.js';
@@ -24,11 +28,14 @@ import { wallsFor, wallsNow, checkHqCallOut, fallbackFor, sentenceGate, noteHits
 const SITE = 'https://alwaysopenoffice.com';
 const HOST = 'alwaysopenoffice.com';
 export const AO_LINE = '+17064602226';            // Always Open's own line: only used until his calls line is bought
-export const ME = '+14783652533';
+// His cell is not in this public code: it lives in Gates HQ's private database (hq_kv 'me'), or the HQ_CELL secret.
+export async function myCell(env) {
+  if (E164.test(String(env.HQ_CELL || ''))) return env.HQ_CELL;
+  try { const r = await env.DB.prepare("SELECT v FROM hq_kv WHERE k = 'me'").first(); const v = r && r.v ? JSON.parse(r.v) : {}; return E164.test(v.cell || '') ? v.cell : ''; } catch (e) { return ''; }
+}
 const TWILIO = 'https://api.twilio.com/2010-04-01/Accounts/';
 const E164 = /^\+1[2-9]\d{2}[2-9]\d{6}$/;
 const SID_RE = /^CA[0-9a-f]{32}$/;
-const MAX_DAY = 8;
 const OPT_ID = 'gates-hq';                         // his calls' own "don't call" list (call_optout.client_id)
 const LINE_NAME = 'Gates HQ calls (Christopher)';  // the Twilio number's friendly name: found again if a try was cut short
 const FIRST_MS = 3000;                             // nobody has spoken this long after the call connected: it speaks first
@@ -142,7 +149,8 @@ export async function hqLineEnsure(env, now) {
     const n0 = ((mine.j && mine.j.incoming_phone_numbers) || []).find(x => x.phone_number && x.sid);
     if (n0) { got = { number: n0.phone_number, sid: n0.sid }; await tw(env, 'POST', '/IncomingPhoneNumbers/' + n0.sid + '.json', lineHooks(env)); }
   } catch (e) { /* buy below */ }
-  for (const q of (got ? [] : ['AreaCode=478', 'NearNumber=' + encodeURIComponent(ME) + '&Distance=60', 'InRegion=GA', ''])) {
+  const me = await myCell(env);
+  for (const q of (got ? [] : ['AreaCode=478', me ? 'NearNumber=' + encodeURIComponent(me) + '&Distance=60' : 'InRegion=GA', 'InRegion=GA', ''])) {
     const s = await tw(env, 'GET', '/AvailablePhoneNumbers/US/Local.json?VoiceEnabled=true&SmsEnabled=true&ExcludeAllAddressRequired=true&PageSize=3' + (q ? '&' + q : ''));
     for (const num of ((s.j && s.j.available_phone_numbers) || []).map(x => x.phone_number).filter(Boolean).slice(0, 2)) {
       const r = await tw(env, 'POST', '/IncomingPhoneNumbers.json', Object.assign({ PhoneNumber: num, FriendlyName: LINE_NAME }, lineHooks(env)));
@@ -168,7 +176,9 @@ export async function hqLineCall(env, f) {
     const { push } = await import('./push.js');
     await push(env, { title: (c ? c.business : pretty(from) || 'Someone') + ' is calling you back', body: c ? 'About: ' + String(c.goal || '').slice(0, 160) + '\nIt’s ringing your phone now.' : 'A call to your Gates HQ calls line. It’s ringing your phone now.', priority: 'high', tags: 'telephone_receiver' });
   } catch (e) { /* the call still rings */ }
-  return twiml('<Dial timeout="30" answerOnBridge="true" action="' + xa(SITE + '/voice/hqlinedone/' + env.VOICE_KEY) + '" callerId="' + xa(E164.test(from) ? from : to) + '"><Number>' + ME + '</Number></Dial>');
+  const me = await myCell(env);
+  if (!me) return twiml(say('Sorry, Christopher can’t come to the phone. Please try again later, or send a text to this number.') + '<Hangup/>');
+  return twiml('<Dial timeout="30" answerOnBridge="true" action="' + xa(SITE + '/voice/hqlinedone/' + env.VOICE_KEY) + '" callerId="' + xa(E164.test(from) ? from : to) + '"><Number>' + me + '</Number></Dial>');
 }
 // The dial to his cell ended: if he never picked up (and his voicemail didn't either), the caller hears why.
 export function hqLineDone(env, f) {
@@ -180,6 +190,39 @@ export async function hqLineSms(env, f) {
   const from = String(f.get('From') || ''), body = String(f.get('Body') || '').slice(0, 600);
   try { const { push } = await import('./push.js'); await push(env, { title: 'Text to your calls line from ' + (pretty(from) || 'someone'), body: body || '(a picture or empty text)', priority: 'default', tags: 'speech_balloon', click: E164.test(from) ? 'sms:' + from : '' }); } catch (e) { /* nothing else to do */ }
   return twiml('');
+}
+
+// ---------- the calling rules' facts for a call he approved ----------
+const CONSENT_HELP = 'An automated voice may call a cell phone, or a line Gates HQ can\u2019t check, only when the person agreed first: family by answering YES to the one-time text, a business by turning on the line check or marking that they agreed.';
+// What kind of line a number is: a check kept 90 days (line_types), or a new one when the line check is switched on
+// (hq_kv 'linetype' {on: true}; Twilio charges about $0.008 a check). Off and never checked: unknown, which the rules
+// treat like a cell phone.
+export async function lineOf(env, number, f) {
+  const { lineTypeOf, LT_UNKNOWN } = await import('./callrules.js');
+  try {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS line_types (to10 TEXT PRIMARY KEY, type TEXT, caller_type TEXT, at TEXT)').run();
+    const r = await env.DB.prepare('SELECT type, caller_type, at FROM line_types WHERE to10 = ?1').bind(ph10(number)).first();
+    if (r && Date.parse(r.at) > Date.now() - 90 * 864e5) return lineTypeOf(r.type, r.caller_type);
+    const on = (await kvGet(env, 'linetype')) || {};
+    if (!on.on || !(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN)) return LT_UNKNOWN;
+    const res = await (f || fetch)('https://lookups.twilio.com/v2/PhoneNumbers/' + encodeURIComponent(number) + '?Fields=line_type_intelligence', { headers: { Authorization: 'Basic ' + btoa(env.TWILIO_ACCOUNT_SID + ':' + env.TWILIO_AUTH_TOKEN) } });
+    const j = await res.json().catch(() => ({}));
+    const type = String((j.line_type_intelligence || {}).type || '');
+    if (!res.ok || !type) return LT_UNKNOWN;
+    await env.DB.prepare('INSERT OR REPLACE INTO line_types (to10, type, caller_type, at) VALUES (?1, ?2, ?3, ?4)').bind(ph10(number), type, '', new Date().toISOString()).run();
+    return lineTypeOf(type, '');
+  } catch (e) { return LT_UNKNOWN; }
+}
+export async function hqGate(env, row, fam) {
+  return { kind: 'hq', client_id: OPT_ID, optList: OPT_ID, consent: fam ? (fam.callOk ? 1 : 0) : (+row.consent ? 1 : 0), lineType: await lineOf(env, row.number) };
+}
+// The notice every call opens with, before anything the callee says is kept: who is calling, that it is automated and
+// may be recorded, and the number to reach him (the FCC wants both identity and a callback number on an artificial-voice
+// call; states like Florida and California want everyone told before a recording).
+export function noticeFor(kind, callback) {
+  const cb = spoken(callback);
+  return (kind === 'family' ? 'Hi, this is Christopher\u2019s automated assistant calling for him. This call may be recorded.' : 'Hi, this is an automated assistant calling for Christopher Gates. This call may be recorded.') +
+    (cb ? ' He can be reached at ' + cb + '.' : '');
 }
 
 // ---------- dialing what he approved ----------
@@ -199,34 +242,35 @@ export async function hqCallsTick(env, now) {
   const fail = async why => { await env.DB.prepare("UPDATE hq_calls_out SET status = 'failed', result = ?1, summary = ?1, done_at = ?2 WHERE id = ?3").bind(why, iso, row.id).run(); return 0; };
   const L = await hqLine(env);
   const from = (L && L.number) || AO_LINE;
-  if (!E164.test(row.number || '') || row.number === ME || row.number === AO_LINE || row.number === from) return fail('That number can’t be called.');
+  const me = await myCell(env);
+  if (!E164.test(row.number || '') || row.number === me || row.number === AO_LINE || row.number === from) return fail('That number can’t be called.');
   if (Date.parse(row.approved_at || '') < now - 6 * 3600e3) return fail('Approved too long ago; tap Call again.');
-  const e = eastern(now);
-  if (e.hour < 8 || e.hour >= 20) return 0;   // waits for 8 AM
   // Claude failed its last two checks (voice.js claudeHealth): the call waits (approved calls still end after 6 hours),
   // and he is told once per call, instead of whoever answers hearing nothing.
   const ch = await kvGet(env, 'claude-health');
   if (ch && ch.ok === false && Date.parse(ch.at || '') > now - 3 * 3600e3) {
     if (!row.held_told) {
       await env.DB.prepare('UPDATE hq_calls_out SET held_told = ?1 WHERE id = ?2').bind(iso, row.id).run();
-      try { const { push } = await import('./push.js'); await push(env, { title: 'Your call is waiting: Claude is down', body: 'Gates HQ is holding your call to ' + String(row.business || row.name || 'them').slice(0, 60) + ' until Claude answers again, so nobody picks up to silence. It goes on its own (within 6 hours of your tap).', priority: 'default', tags: 'hourglass' }); } catch (x) { /* it still waits */ }
+      try { const { push } = await import('./push.js'); await push(env, { title: 'Your call is waiting: Claude is down', body: 'Gates HQ is holding your call to ' + String(row.business || row.name || 'them').slice(0, 60) + ' until Claude answers again, so nobody picks up to silence.', priority: 'default', tags: 'hourglass' }); } catch (e) { /* the row still shows it waiting */ }
     }
     return 0;
   }
-  const today = await env.DB.prepare("SELECT COUNT(*) AS n FROM hq_calls_out WHERE sid != '' AND approved_at >= ?1").bind(new Date(now - 24 * 3600e3).toISOString()).first();
-  if (today && today.n >= MAX_DAY) return fail('That’s 8 calls today, the daily limit. Tap Call again tomorrow.');
-  const p10 = ph10(row.number);
-  const out = await env.DB.prepare("SELECT 1 AS x FROM call_optout WHERE phone10 = ?1 AND client_id IN (?2, 'always-open') LIMIT 1").bind(p10, OPT_ID).first().catch(() => null);
-  if (out) return fail('That number asked not to get automated calls.');
+  // The proven calling rules (callrules.js), for this exact call: the callee's local hours, consent, caps, one at a time.
   const fam = await familyOf(env, row.number);
-  const form = new URLSearchParams({ To: row.number, From: from, Url: url(env, 'hqc', row.id), Method: 'POST', StatusCallback: url(env, 'hqcstatus', row.id), StatusCallbackMethod: 'POST', Timeout: '30', TimeLimit: '600' });
+  const gate = await hqGate(env, row, fam, from);
+  const pre = await (await import('./callbacks.js')).dialGate(env, Object.assign({ to: row.number, from }, gate), now);
+  if (!pre.ok) {
+    if (pre.later) return 0;   // outside their hours or another call going: a later tick
+    return fail('Held by the calling rules: ' + pre.why.join('; ') + '.' + (pre.why.some(w => /consent/.test(w)) ? ' ' + CONSENT_HELP : ''));
+  }
   // claimed before dialing, so a second tick can't dial it too
   const claim = await env.DB.prepare("UPDATE hq_calls_out SET status = 'dialing', from_num = ?1, kind = ?2, name = ?3, relation = ?4 WHERE id = ?5 AND status = 'approved'")
     .bind(from, fam ? 'family' : 'business', fam ? String(fam.name || '').slice(0, 40) : String(row.business || '').slice(0, 60), fam ? String(fam.relation || '').slice(0, 30) : '', row.id).run();
   if (!(claim.meta && claim.meta.changes)) return 0;
-  let r, j = {};
-  try { r = await fetch(TWILIO + env.TWILIO_ACCOUNT_SID + '/Calls.json', { method: 'POST', headers: { Authorization: 'Basic ' + btoa(env.TWILIO_ACCOUNT_SID + ':' + env.TWILIO_AUTH_TOKEN), 'content-type': 'application/x-www-form-urlencoded' }, body: form.toString() }); j = await r.json().catch(() => ({})); } catch (x) { r = null; }
-  if (!r || !r.ok || !j.sid) return fail('The call couldn’t be placed: ' + String((j && j.message) || 'phone company unreachable').slice(0, 100));
+  const { dialOut } = await import('./callbacks.js');
+  const j = await dialOut(env, { number: from }, row.number, '/voice/hqc/' + env.VOICE_KEY + '?id=' + row.id, '/voice/hqcstatus/' + env.VOICE_KEY + '?id=' + row.id,
+    { Timeout: '30', TimeLimit: '600', MachineDetection: null }, Object.assign({ now }, gate));
+  if (!j.ok || !j.sid) return fail('The call couldn’t be placed: ' + String(j.why || 'phone company unreachable').slice(0, 160));
   await env.DB.prepare('UPDATE hq_calls_out SET sid = ?1 WHERE id = ?2').bind(j.sid, row.id).run();
   return 1;
 }
@@ -243,9 +287,10 @@ function safeEq(a, b) { a = String(a); b = String(b); if (a.length !== b.length)
 // after a short silence). `again` is the one reconnect after a dropped line.
 export function relayTwiml(env, row, t, again) {
   const vv = voiceFor(null);
+  // the notice plays the moment they pick up and can't be talked over; a reconnect after a drop only says sorry
+  const greet = again ? ' welcomeGreeting="Sorry, I lost you for a second." welcomeGreetingInterruptible="speech"' : ' welcomeGreeting="' + xa(noticeFor(row.kind, row.from_num)) + '" welcomeGreetingInterruptible="none"';
   return '<Connect action="' + xa(url(env, 'hqcafter', row.id)) + '"><ConversationRelay url="wss://' + HOST + '/voice/hqws/' + row.sid + '?id=' + row.id + '&amp;t=' + t + '"' +
-    (vv ? ' ttsProvider="' + vv.provider + '" voice="' + xa(vv.voice) + '"' : '') +
-    (again ? ' welcomeGreeting="Sorry, I lost you for a second." welcomeGreetingInterruptible="speech"' : '') +
+    (vv ? ' ttsProvider="' + vv.provider + '" voice="' + xa(vv.voice) + '"' : '') + greet +
     ' interruptible="speech" interruptSensitivity="medium" ignoreBackchannel="true" events="speaker-events" dtmfDetection="true" language="en-US"' +
     ' transcriptionProvider="Deepgram" speechModel="flux" eotThreshold="0.8" speechTimeout="3000"></ConversationRelay></Connect>';
 }
@@ -304,7 +349,7 @@ export function systemFor(s) {
     const first = String(s.name || '').split(' ')[0] || 'there';
     return `You are an automated phone assistant on a live phone call. Christopher Gates asked you to call ${s.name}, his ${s.relation || 'family member'}, to pass on what he wants to say and get the answers he wants: HIS GOAL below. Your words are spoken aloud.
 
-Your first line: "Hi ${first}, this is Christopher's automated assistant calling for him. This call may be recorded." Then what he wants to tell or ask them.
+The call already opened with this notice the moment they picked up (don't say it again): "${s.notice || noticeFor('family', s.callback)}" Your first words: hi to ${first}, then what he wants to tell or ask them.
 
 On the call:
 - Warm, friendly and short: 1 or 2 short sentences a turn, plain words, no lists or symbols.
@@ -323,7 +368,7 @@ ${TAGS}`;
   }
   return `You are an automated phone assistant on a live phone call. You are calling a business for Christopher Gates (Eatonton, Georgia) to get one thing done: HIS GOAL below. Your words are spoken aloud.
 
-Your first line, once someone answers (or if nobody speaks): "Hi, this is an automated assistant calling for Christopher Gates. This call may be recorded." Then what he needs, in one plain sentence. If they answered with the business name, don't ask who they are.
+The call already opened with this notice the moment they picked up (don't say it again): "${s.notice || noticeFor('business', s.callback)}" Your first words: what he needs, in one plain sentence. If they answered with the business name, don't ask who they are.
 
 On the call:
 - 1 or 2 short sentences a turn, plain words, no lists or symbols. Say numbers the way people say them.
@@ -349,7 +394,7 @@ export function headFor(s, now) {
 }
 // The conversation for Claude: his goal first, then what each side said, roles alternating.
 export function convoFor(s, now, first) {
-  const out = [{ role: 'user', content: headFor(s, now) + '\n\n' + (first ? '(The call connected and nobody has said anything for a few seconds. Give your first line.)' : '(The call connected.)') }];
+  const out = [{ role: 'user', content: headFor(s, now) + '\n\n' + (first ? '(The call connected, the notice played, and nobody has said anything for a few seconds. Give your first words.)' : '(The call connected and the notice played.)') }];
   const add = (role, text) => { const l = out[out.length - 1]; if (l.role === role) l.content += '\n' + text; else out.push({ role, content: text }); };
   for (const m of s.msgs || []) add(m.r === 'a' ? 'assistant' : 'user', m.r === 'a' ? (m.t || '...') : 'THEY SAID: ' + m.t);
   if (out[out.length - 1].role === 'assistant') add('user', '(They are quiet.)');
@@ -436,7 +481,12 @@ export class HqCallRoom extends DurableObject {
     const now = Date.now();
     const s = { id: row.id, sid, started: now, msgs: [], turn: 0, endAt: 0, done: false, heard: false, spoke: false, firstAt: now + FIRST_MS,
       kind: row.kind === 'family' ? 'family' : 'business', name: row.name || row.business || '', relation: row.relation || '', business: row.business || '',
-      goal: row.goal || '', avail: row.avail || '', number: row.number, callback: (L && L.number) || ME, callerTalking: false, lastAt: now, nudged: 0, hold: 0 };
+      goal: row.goal || '', avail: row.avail || '', number: row.number, callback: row.from_num || (L && L.number) || '', callerTalking: false, lastAt: now, nudged: 0, hold: 0 };
+    // The notice played as they picked up (relayTwiml). It is on the record as said, and nothing they say while it plays is kept.
+    s.notice = noticeFor(s.kind, s.callback);
+    s.noticeEnd = now + speakMs(s.notice) + 500;
+    s.firstAt = s.noticeEnd + FIRST_MS;
+    s.msgs.push({ r: 'a', t: s.notice, notice: true });
     await this.keep(s);
     await this.tick(1000);
   }
@@ -448,6 +498,7 @@ export class HqCallRoom extends DurableObject {
   }
   async onHeard(s, text) {
     if (!text.trim()) return;
+    if (s.noticeEnd && Date.now() < s.noticeEnd) return;   // said over the notice: not kept (nothing is captured before it)
     const ia = lastIdx(s.msgs, 'a'), iu = lastIdx(s.msgs, 'u');
     if ((s.endAt || (ia > iu && endsWithGoodbye(s.msgs[ia].t))) && SEE_YA.test(text.trim())) {
       if (this.live) this.drop();
@@ -488,7 +539,7 @@ export class HqCallRoom extends DurableObject {
       gate.end();
     } catch (e) {
       if (L.dead) return;
-      raw = s.msgs.some(x => x.r === 'a') ? 'Sorry, could you say that again?' : (s.kind === 'family' ? 'Hi, this is Christopher’s automated assistant. He’ll call you back soon. Bye.[END]' : 'Hi, this is an automated assistant calling for Christopher Gates. He’ll call back soon. Goodbye.[END]');
+      raw = s.msgs.some(x => x.r === 'a' && !x.notice) ? 'Sorry, could you say that again?' : (s.kind === 'family' ? 'Hi, this is Christopher’s automated assistant. He’ll call you back soon. Bye.[END]' : 'Hi, this is an automated assistant calling for Christopher Gates. He’ll call back soon. Goodbye.[END]');
       L.sp.push(raw);
     }
     if (L.dead) return;

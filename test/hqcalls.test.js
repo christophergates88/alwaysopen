@@ -9,11 +9,15 @@ import { register } from 'node:module';
 register('./rehearsal/hooks.mjs', import.meta.url);
 const { makeDB, makeRoom } = await import('./rehearsal/harness.js');
 const HC = await import('../src/hqcalls.js');
+import { readFileSync } from 'node:fs';
+// His cell lives in Gates HQ's private database now (hq_kv 'me'); the tests use a made-up one. Made-up call limits too.
+const ME = '+14785550999';
+const LIMITS = readFileSync(new URL('./fixtures/call-limits.json', import.meta.url), 'utf8');
 
 const SID = 'CA' + 'b'.repeat(32);
 const NOON = Date.parse('2026-11-06T17:00:00Z');   // 12 PM Eastern
 const u = (k, id) => new URL('https://alwaysopenoffice.com/voice/' + k + '/k?id=' + id);
-let dials = [], buys = [], pushes = [], claude = [], claudeSeen = [];
+let dials = [], buys = [], pushes = [], claude = [], claudeSeen = [], lookups = [];
 function sse(text) {
   const ev = [{ type: 'message_start', message: { usage: { input_tokens: 9 }, model: 'm' } }, { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }, { type: 'message_delta', usage: { output_tokens: 5 }, delta: { stop_reason: 'end_turn' } }];
   return new Response(ev.map(e => 'data: ' + JSON.stringify(e) + '\n\n').join(''), { headers: { 'content-type': 'text/event-stream' } });
@@ -23,6 +27,7 @@ function env(o) {
   const DB = makeDB();
   globalThis.fetch = async (url, init) => {
     url = String(url);
+    if (url.includes('lookups.twilio.com')) { lookups.push(url); return new Response(JSON.stringify({ line_type_intelligence: { type: o.lineType || 'landline' } })); }
     if (url.includes('api.twilio.com')) {
       if (url.includes('/Calls.json')) { dials.push(Object.fromEntries(new URLSearchParams(init.body))); return new Response(JSON.stringify({ sid: SID }), { status: 201 }); }
       if (url.includes('IncomingPhoneNumbers.json?')) return new Response(JSON.stringify({ incoming_phone_numbers: o.existing ? [{ phone_number: o.existing, sid: 'PN0' }] : [] }));
@@ -39,6 +44,11 @@ function env(o) {
     if (url.includes('ntfy')) { pushes.push({ title: init.headers.Title, body: String(init.body) }); return new Response('ok'); }
     return new Response('{}');
   };
+  // the private rows a real Gates HQ database holds: the call limits, his cell, and the line check switched on
+  DB.prepare('CREATE TABLE IF NOT EXISTS hq_kv (k TEXT PRIMARY KEY, at TEXT, v TEXT)').run();
+  DB.prepare("INSERT OR REPLACE INTO hq_kv (k, at, v) VALUES ('walls', 'x', ?1)").bind(LIMITS).run();
+  DB.prepare("INSERT OR REPLACE INTO hq_kv (k, at, v) VALUES ('me', 'x', ?1)").bind(JSON.stringify({ cell: ME })).run();
+  if (o.lineCheck !== false) DB.prepare("INSERT OR REPLACE INTO hq_kv (k, at, v) VALUES ('linetype', 'x', '{\"on\":true}')").run();
   return Object.assign({ DB, VOICE_KEY: 'k', TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't', ANTHROPIC_API_KEY: 'x', NTFY_URL: 'https://ntfy.sh/test' }, o.env || {});
 }
 async function add(e, o) {
@@ -47,7 +57,7 @@ async function add(e, o) {
     .bind(new Date(NOON).toISOString(), o.number || '+14784530000', o.business || 'Take 5 Milledgeville', o.goal || 'Book an oil change Saturday morning.', o.status || 'approved', new Date(NOON - 60e3).toISOString()).run();
 }
 const form = o => new URLSearchParams(Object.assign({ CallSid: SID }, o));
-const reset = () => { dials = []; buys = []; pushes = []; claude = []; claudeSeen = []; };
+const reset = () => { dials = []; buys = []; pushes = []; claude = []; claudeSeen = []; lookups = []; };
 
 test('a draft never dials; an approved call dials once, from the Always Open line until his calls line exists', async () => {
   reset(); const e = env();
@@ -102,14 +112,48 @@ test('no calls at night; his own number, and numbers that said "don\'t call", ar
   await add(e, {});
   assert.equal(await HC.hqCallsTick(e, Date.parse('2026-11-07T03:00:00Z')), 0);   // 10 PM Eastern: waits
   assert.equal(dials.length, 0);
-  const e2 = env(); await add(e2, { number: HC.ME });
+  const e2 = env(); await add(e2, { number: ME });
   await HC.hqCallsTick(e2, NOON);
   assert.match((await e2.DB.prepare('SELECT result FROM hq_calls_out').first()).result, /can’t be called/);
   const e3 = env(); await add(e3, {});
   await e3.DB.prepare("INSERT INTO call_optout (client_id, phone10, at) VALUES ('gates-hq', '4784530000', 'x')").run();
   await HC.hqCallsTick(e3, NOON);
-  assert.match((await e3.DB.prepare('SELECT result FROM hq_calls_out').first()).result, /asked not to get automated calls/);
+  assert.match((await e3.DB.prepare('SELECT result FROM hq_calls_out').first()).result, /asked not to get these calls/);
   assert.equal(dials.length, 0);
+});
+
+test('the callee\u2019s own clock decides (Dec 2 2026): a California number waits at 9 AM Eastern and goes at noon Eastern', async () => {
+  reset(); const e = env();
+  await add(e, { number: '+19165550100', business: 'Sacramento Tire' });
+  assert.equal(await HC.hqCallsTick(e, Date.parse('2026-11-06T14:00:00Z')), 0, '9 AM Eastern is 6 AM in California: waits');
+  assert.equal(dials.length, 0);
+  assert.equal((await e.DB.prepare('SELECT status FROM hq_calls_out').first()).status, 'approved', 'still waiting, not failed');
+  assert.equal(await HC.hqCallsTick(e, Date.parse('2026-11-06T20:00:00Z')), 1, 'noon in California: goes');
+});
+
+test('an automated voice calls a cell phone only with their OK on record; a line it can\u2019t check counts as a cell', async () => {
+  reset();
+  const fam = JSON.stringify({ people: [{ name: 'Dad', relation: 'father', phones: ['(478) 555-0111'], call: true }] });
+  const e = env({ lineType: 'mobile' });
+  await HC.ensureHqCalls(e);
+  await e.DB.prepare("INSERT INTO hq_kv (k, at, v) VALUES ('family', 'x', ?1)").bind(fam).run();
+  await add(e, { number: '+14785550111', business: 'Dad', goal: 'Tell him I\u2019ll be there at 6.' });
+  await HC.hqCallsTick(e, NOON);
+  const r = await e.DB.prepare('SELECT status, result FROM hq_calls_out').first();
+  assert.equal(r.status, 'failed'); assert.match(r.result, /a cell phone with no consent on record/); assert.match(r.result, /answering YES/);
+  assert.equal(dials.length, 0);
+  // he answered YES to the one-time text: recorded on his family list, and the call goes
+  const e2 = env({ lineType: 'mobile' });
+  await HC.ensureHqCalls(e2);
+  await e2.DB.prepare("INSERT INTO hq_kv (k, at, v) VALUES ('family', 'x', ?1)").bind(JSON.stringify({ people: [{ name: 'Dad', relation: 'father', phones: ['(478) 555-0111'], call: true, callOk: true }] })).run();
+  await add(e2, { number: '+14785550111', business: 'Dad', goal: 'Tell him I\u2019ll be there at 6.' });
+  assert.equal(await HC.hqCallsTick(e2, NOON), 1);
+  // the line check switched off and never run: unknown, held the same way (and no lookup is paid for)
+  const e3 = env({ lineCheck: false });
+  await add(e3, {});
+  await HC.hqCallsTick(e3, NOON);
+  assert.match((await e3.DB.prepare('SELECT result FROM hq_calls_out').first()).result, /line type unknown and no consent on record/);
+  assert.equal(lookups.length, 2, 'only the switched-on checks were paid for (and each number once)');
 });
 
 test('family on his OK-to-call list: the call knows who it is calling', async () => {
@@ -121,10 +165,11 @@ test('family on his OK-to-call list: the call knows who it is calling', async ()
   const r = await e.DB.prepare('SELECT kind, name, relation FROM hq_calls_out').first();
   assert.deepEqual({ ...r }, { kind: 'family', name: 'Dad', relation: 'father' });
   const sys = HC.systemFor({ kind: 'family', name: 'Dad', relation: 'father', callback: '+14785550142' });
-  assert.match(sys, /Hi Dad, this is Christopher's automated assistant calling for him\. This call may be recorded\./);
+  assert.match(sys, /already opened with this notice/); assert.match(sys, /This call may be recorded\. He can be reached at 4 7 8, 5 5 5, 0 1 4 2\./);
+  assert.match(sys, /Your first words: hi to Dad/);
 });
 
-test('when they pick up: ConversationRelay with Max\'s ElevenLabs voice and Flux, no greeting (they speak first)', async () => {
+test('when they pick up: ConversationRelay with Max\'s ElevenLabs voice and Flux, and the notice plays first and can\'t be talked over', async () => {
   reset(); const e = env();
   await add(e, {}); await HC.hqCallsTick(e, NOON);
   const x = await (await HC.hqcAnswer(e, u('hqc', 1), form({}))).text();
@@ -132,7 +177,8 @@ test('when they pick up: ConversationRelay with Max\'s ElevenLabs voice and Flux
   assert.match(x, /ttsProvider="ElevenLabs" voice="UgBBYS2sOqTuMpoF3BR0-flash_v2_5-1\.0_0\.6_0\.8"/);
   assert.match(x, /transcriptionProvider="Deepgram" speechModel="flux"/);
   assert.match(x, /dtmfDetection="true"/);
-  assert.doesNotMatch(x, /welcomeGreeting=/);
+  assert.match(x, /welcomeGreeting="Hi, this is an automated assistant calling for Christopher Gates\. This call may be recorded\. He can be reached at 7 0 6, 4 6 0, 2 2 2 6\."/, 'who, recorded, and his callback number, before anything else');
+  assert.match(x, /welcomeGreetingInterruptible="none"/);
   assert.equal((await e.DB.prepare('SELECT status FROM hq_calls_out').first()).status, 'talking');
   const bad = await (await HC.hqcAnswer(e, u('hqc', 1), new URLSearchParams({ CallSid: 'CA' + 'c'.repeat(32) }))).text();
   assert.match(bad, /<Hangup\/>/, 'another call never gets on');
@@ -143,8 +189,21 @@ async function liveRoom(e) {
   const R = makeRoom(HC.HqCallRoom, e, SID);
   await R.room.ctx.storage.put('id', 1);
   await R.room.webSocketMessage(R.ws, JSON.stringify({ type: 'setup', callSid: SID, from: HC.AO_LINE, to: '+14784530000' }));
+  const s = await R.room.load(); s.noticeEnd = 0; s.firstAt = Date.now() + 3000; await R.room.keep(s);   // the notice has finished playing
   return R;
 }
+
+test('words said while the notice plays are never kept, and the notice is on the record as said', async () => {
+  reset(); const e = env();
+  await add(e, {}); await HC.hqCallsTick(e, NOON); await HC.hqcAnswer(e, u('hqc', 1), form({}));
+  const R = makeRoom(HC.HqCallRoom, e, SID);
+  await R.room.ctx.storage.put('id', 1);
+  await R.room.webSocketMessage(R.ws, JSON.stringify({ type: 'setup', callSid: SID, from: HC.AO_LINE, to: '+14784530000' }));
+  await R.room.webSocketMessage(R.ws, JSON.stringify({ type: 'prompt', voicePrompt: 'Hello? Take 5, this is Ray.', last: true }));
+  const s = await R.room.load();
+  assert.equal(s.msgs.length, 1); assert.equal(s.msgs[0].notice, true); assert.match(s.msgs[0].t, /may be recorded/);
+  assert.equal(claudeSeen.length, 0, 'nothing heard, nothing answered');
+});
 const said = R => R.ws.sent.filter(m => m.type === 'text').map(m => m.token).join('');
 
 test('nobody speaks: after a short wait it opens with who it is, the recording notice and what he needs', async () => {
@@ -267,7 +326,7 @@ test('a callback to his calls line rings his cell with their number, and he is t
   reset(); const e = env();
   await add(e, {});
   const x = await (await HC.hqLineCall(e, new URLSearchParams({ From: '+14784530000', To: '+14785550142' }))).text();
-  assert.match(x, /<Dial timeout="30" answerOnBridge="true" action="https:\/\/alwaysopenoffice\.com\/voice\/hqlinedone\/k" callerId="\+14784530000"><Number>\+14783652533<\/Number><\/Dial>/);
+  assert.match(x, /<Dial timeout="30" answerOnBridge="true" action="https:\/\/alwaysopenoffice\.com\/voice\/hqlinedone\/k" callerId="\+14784530000"><Number>\+14785550999<\/Number><\/Dial>/);
   assert.equal(pushes.length, 1); assert.match(pushes[0].title, /Take 5 Milledgeville is calling you back/);
   assert.match(await (await HC.hqLineDone(e, new URLSearchParams({ DialCallStatus: 'no-answer' }))).text(), /can’t come to the phone/);
   assert.match(await (await HC.hqLineDone(e, new URLSearchParams({ DialCallStatus: 'completed' }))).text(), /^<\?xml[^>]+><Response><Hangup\/><\/Response>$/);
