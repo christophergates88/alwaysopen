@@ -60,6 +60,24 @@ export async function aoNumbers(env, wk, day0) {
 export class HqClaude extends WorkerEntrypoint {
   async messages(body) { return askClaude(this.env, body); }
   async alwaysOpenNumbers(wk, day0) { return aoNumbers(this.env, wk, day0); }
+  // The Lab's private pieces (Dec 2 2026): Gates HQ 2 is built from the private repo, where the walls' rules and the
+  // attack collection live, and hands them over here. Only a worker in this Cloudflare account can call this (a
+  // service binding, not a web address), so no key is involved. Counts come back, never a rule or an attack.
+  async labSync(o) {
+    try {
+      const lab = await import('./lab.js'), { hqEnv } = await import('./hqdb.js');
+      const both = Object.assign({}, this.env, { HQDB: hqEnv(this.env).DB }), out = {};
+      for (const which of ['max', 'hq']) if (o && o[which]) out[which] = await lab.syncRules(both, which, o[which]);
+      if (o && o.corpus) {
+        await this.env.DB.prepare('CREATE TABLE IF NOT EXISTS lab_kv (k TEXT PRIMARY KEY, at TEXT, v TEXT)').run();
+        await this.env.DB.prepare("INSERT OR REPLACE INTO lab_kv (k, at, v) VALUES ('redteam-corpus', ?1, ?2)").bind(new Date().toISOString(), JSON.stringify(o.corpus)).run();
+        out.corpus = { ok: true };
+      }
+      if (o && o.redteam) { await this.env.DB.prepare("INSERT OR REPLACE INTO lab_kv (k, at, v) VALUES ('redteam', ?1, json_patch(COALESCE((SELECT v FROM lab_kv WHERE k = 'redteam'), '{}'), ?2))").bind(new Date().toISOString(), JSON.stringify(o.redteam)).run(); out.redteam = { ok: true }; }
+      return { ok: true, out };
+    } catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 200) }; }
+  }
+  async labTile() { try { const lab = await import('./lab.js'), { hqEnv } = await import('./hqdb.js'); return { ok: true, tile: await lab.labTile(Object.assign({}, this.env, { HQDB: hqEnv(this.env).DB })) }; } catch (e) { return { ok: false }; } }
   // the Failsafe's backup watch, run now (Gates HQ 2's Failsafe screen after a stop, Turn back on or a drill): failsafewatch.js
   async failsafe() { try { return { ok: true, result: await (await import('./failsafewatch.js')).fsWatch(this.env, Date.now()) }; } catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 200) }; } }
 }
