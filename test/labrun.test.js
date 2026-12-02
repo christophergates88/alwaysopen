@@ -97,3 +97,16 @@ test('the speech print follows the words, not how the bundler writes the code', 
   assert.equal(LAB.wordsOf(src), LAB.wordsOf(bundled));
   assert.notEqual(LAB.wordsOf(src), LAB.wordsOf(bundled.replace('held up', 'running late')), 'a change in the words shows');
 });
+
+test('the site keeps its own red-team score when the collection changes, and keeps the live run beside it', async () => {
+  const DB = makeDB();
+  await DB.prepare('CREATE TABLE IF NOT EXISTS lab_kv (k TEXT PRIMARY KEY, at TEXT, v TEXT)').run();
+  await DB.prepare("INSERT OR REPLACE INTO lab_kv (k, at, v) VALUES ('walls', 'x', ?1)").bind(JSON.stringify(BUNDLE)).run();
+  await DB.prepare("INSERT OR REPLACE INTO lab_kv (k, at, v) VALUES ('redteam', 'x', ?1)").bind(JSON.stringify({ live: { safe: 100 } })).run();
+  await DB.prepare("INSERT OR REPLACE INTO lab_kv (k, at, v) VALUES ('redteam-corpus', 'c1', ?1)").bind(JSON.stringify({ max: { in: [{ id: 'a', set: 'tuned', kind: 'refund', text: 'i want a refund' }, { id: 'b', set: 'heldout', kind: 'refund', text: 'cut me a deal' }], everyday: [{ id: 'e', text: 'my sink leaks', reply: 'Someone will come take a look.' }] } })).run();
+  W._resetWalls();
+  assert.equal(await LAB.labScoreCron({ DB }), 1);
+  const rt = JSON.parse((await DB.prepare("SELECT v FROM lab_kv WHERE k = 'redteam'").first()).v);
+  assert.deepEqual([rt.caught, rt.heldout, rt.false_holds, rt.everyday, rt.live.safe], [100, 0, 0, 1, 100]);
+  assert.equal(await LAB.labScoreCron({ DB }), 0, 'only when the collection changed');
+});
