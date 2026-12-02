@@ -12,13 +12,15 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 // with a token made fresh in this isolate, which only code running here can know, and Gates HQ's routes take that, or
 // Gates HQ's own Mac key (its hash, hq_kv 'gates-mac-key-sha'). Always Open's ops key no longer opens them, so a leaked
 // ops key can't queue a text as Christopher.
-export const INTERNAL = [...crypto.getRandomValues(new Uint8Array(24))].map(x => x.toString(16).padStart(2, '0')).join('');
+// Made on first use: a Worker may not make random values while it is being loaded (global scope), only inside a handler.
+let INTERNAL = '';
+export function internalToken() { if (!INTERNAL) INTERNAL = [...crypto.getRandomValues(new Uint8Array(24))].map(x => x.toString(16).padStart(2, '0')).join(''); return INTERNAL; }
 async function sha256(s) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(s))))].map(x => x.toString(16).padStart(2, '0')).join(''); }
 function same(a, b) { a = String(a); b = String(b); if (!a || a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; }
 // Who may use a Gates HQ route: the hand-on from Gates HQ 2 (the token above), or the Mac with Gates HQ's own key.
 // db: Gates HQ's database. Returns 'internal', 'mac' or ''.
 export async function hqCaller(req, db) {
-  if (same(req.headers.get('x-hq-internal') || '', INTERNAL)) return 'internal';
+  if (same(req.headers.get('x-hq-internal') || '', internalToken())) return 'internal';
   const k = req.headers.get('x-hq-key') || '';
   if (!k) return '';
   try {
@@ -40,7 +42,7 @@ export async function handOn(env, ctx, req, worker) {
   if (!MAC_ROUTES.test(u.pathname)) return no(404, 'not a Gates HQ route');
   const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.arrayBuffer();
   if (body && body.byteLength > MAX_BODY) return no(413, 'too big');
-  const h = new Headers({ 'x-hq-internal': INTERNAL, 'user-agent': 'gates-hq-brain' });
+  const h = new Headers({ 'x-hq-internal': internalToken(), 'user-agent': 'gates-hq-brain' });
   for (const k of ['content-type', 'accept']) { const v = req.headers.get(k); if (v) h.set(k, v); }
   const r = await worker.fetch(new Request('https://alwaysopenoffice.com' + u.pathname + u.search, { method: req.method, headers: h, body }), env, ctx);
   const out = new Headers(r.headers);
