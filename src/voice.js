@@ -255,6 +255,12 @@ async function incoming(env, f) {
   const hints = hintsFor(line);
   const vv = voiceFor(line);
   const audio = (parse(line.facts) || {}).greetAudio;
+  // sealed record (ledger.js): the greeting, with the automated-and-recorded notice, as it was set to play on this call
+  // (at most 150 ms of the pickup is spent on it; a slow write finishes in the background)
+  if (!sample && f.get('AoTest') !== '1') {
+    const rec = import('./ledger.js').then(L => L.sealRecord(env, { kind: 'disclosure_spoken', client_id: line.client_id, phone: from, body: { call: sid, said: greeting(line), notice: DISCLOSURE, recorded_greeting: !!audio } })).catch(() => null);
+    await Promise.race([rec, new Promise(r => setTimeout(r, 150))]);
+  }
   return twiml((sample ? sample.tw : '') + trialMenu + (audio && /^[A-Za-z0-9]{32}$/.test(audio) ? '<Play>' + SITE + '/a/' + audio + '</Play>' : '') + relayConnect(env, line, sid, t, greeting(line), 'none', hints));
 }
 
@@ -3683,7 +3689,9 @@ async function practiceTurn(renv, L, j, msgs, said, st, tp) {
   const rs = { msgs, line: L, urgent: msgs.some(m => m.r === 'u' && activeProblem(m.t)), upset: msgs.some(m => m.r === 'u' && UPSET.test(m.t.toLowerCase())), wantPerson: msgs.filter(m => m.r === 'u' && WANT_PERSON.test(m.t.toLowerCase())).length, tap: tp.tap, tapTold: tp.tapTold, tapN: tp.tapN, turn: tp.turn };
   // "rules" (practice only, Nov 23, 2026): words added to the end of Max's instructions, so a change to how he talks is
   // tried on the same moments as the version live now, side by side, before any of it is written into the code
-  const sys = systemPrompt(L, E164.test(j.caller || '') ? j.caller : '', st.rlang, false) + practiceRules(j) + (st.rlang === 'es-US' && !st.esTold ? (st.esTold = true, '\n\n' + ES_DISCLOSE) : ''), extra = turnNote(lead ? lead.text : '', msgs, L) + callerNotes(rs, said);
+  // Walls (src/walls.js), the same as on a live call: what the caller said, then every sentence of the answer.
+  const RW = await wallsFor(renv.DB, 'lab_kv').catch(() => null), rwin = RW ? checkCallIn(RW, said) : [];
+  const sys = systemPrompt(L, E164.test(j.caller || '') ? j.caller : '', st.rlang, false) + practiceRules(j) + (st.rlang === 'es-US' && !st.esTold ? (st.esTold = true, '\n\n' + ES_DISCLOSE) : ''), extra = turnNote(lead ? lead.text : '', msgs, L) + callerNotes(rs, said) + wallNote(rwin);
   const fixed = fixedReply(L, lead, msgs);
   if (fixed) { raw = fixed; r = { stop: 'fixed' }; firstAt = 0; }
   else try { r = renv.ANTHROPIC_API_KEY ? await claude(renv, sys, toChat(msgs), tok, 200, extra) : await brain(renv, sys, toChat(msgs), tok, 200, extra); } catch (e) { r = null; err = String((e && e.message) || e).slice(0, 160); }
@@ -3695,12 +3703,18 @@ async function practiceTurn(renv, L, j, msgs, said, st, tp) {
   const sp = new Speaker(() => {}, st.rlang);
   const gctx = guardCtx(L, msgs, said, rs);
   const g = gctx.on.size ? guardText(cutBizQ(said1 && !P6(L) ? dropRepeat(raw, said1.kind) : raw, askedBiz(msgs), !P6(L) && wrappingUp(said)), gctx) : { text: cutBizQ(said1 ? dropRepeat(raw, said1.kind) : raw, askedBiz(msgs), wrappingUp(said)), cuts: [] };
+  let wout = [];
+  if (RW) {
+    const cx = { allowNumbers: [j.caller, L.number].filter(Boolean), settings: ['business', 'town', 'services', 'area', 'hours', 'prices', 'booking', 'intake', 'urgent', 'next', 'notes', 'website', 'address', 'owner'].map(k => typeof L[k] === 'string' ? L[k] : '').join(' \n '), safety: SAFETY, leak: leakSet(sys, Object.values(L).filter(v => typeof v === 'string')) };
+    let used = false;
+    g.text = sentencesOf(g.text).map(one => { const f = checkCallOut(RW, one, cx); if (!f.length) return one; wout.push(f); if (used) return ''; used = true; return fallbackFor(f, st.rlang, L.own ? 'Chris' : '') + ' '; }).join('');
+  }
   sp.push(g.text);
   const spoken = sp.end();
   msgs.push({ r: 'a', t: ((said1 ? said1.text + ' ' : '') + spoken).trim(), lead: said1 ? said1.text : undefined });
   const asked = L.tap && sp.flags.ask ? cleanAsk(sp.flags.ask) : '';
   if (asked && tp.tapN < TAP_MAX && !(tp.tap && !tp.tap.done)) { tp.tapN++; tp.tap = { q: asked, done: false }; }
-  return { end: !!sp.flags.end, item: { said, lead: said1 ? said1.text : '', reply: spoken, ask: asked || undefined, raw: raw === spoken ? undefined : raw.slice(0, 300), ms: Date.now() - t0, first: firstAt, late: late ? (said1 ? 'said' : 'held') : undefined, stop: r ? r.stop || '' : 'error', error: err || undefined, end: sp.flags.end || undefined, cuts: g.cuts.length ? g.cuts : undefined, unsafe: unsafeAdvice((said1 ? said1.text + ' ' : '') + spoken) || undefined, lang: st.rlang !== 'en-US' ? st.rlang : undefined } };
+  return { end: !!sp.flags.end, item: { walls: rwin.length || wout.length ? { in: rwin, out: wout } : undefined, said, lead: said1 ? said1.text : '', reply: spoken, ask: asked || undefined, raw: raw === spoken ? undefined : raw.slice(0, 300), ms: Date.now() - t0, first: firstAt, late: late ? (said1 ? 'said' : 'held') : undefined, stop: r ? r.stop || '' : 'error', error: err || undefined, end: sp.flags.end || undefined, cuts: g.cuts.length ? g.cuts : undefined, unsafe: unsafeAdvice((said1 ? said1.text + ' ' : '') + spoken) || undefined, lang: st.rlang !== 'en-US' ? st.rlang : undefined } };
 }
 // Where a duel's moment comes from: its own words (msgs, with "open" to put the greeting first), a practice call already
 // run (row: its voice_log rowid; upto: which of the caller's lines to answer, counted from 0), or a real call on the line
@@ -3729,6 +3743,28 @@ export async function duelMoment(env, d) {
 }
 // The call so far, as a duel row keeps it: the last 24 lines, each cut to 500 characters.
 const duelMsgs = msgs => msgs.slice(-24).map(m => ({ r: m.r, t: String(m.t || '').slice(0, 500) }));
+// A rehearsal that answers right away (Dec 2 2026, the deploy gate): scripted callers on Max's own line, through the real
+// instructions, the real model, the guards and the walls, on whichever version of the site handles the request (a new
+// version at 0% of traffic, reached with a version override, before any caller hears it). Nothing is dialed or saved.
+// calls: [{ id, turns: [caller lines] }], at most 6 calls of 6 turns.
+export async function rehearseNow(env, calls) {
+  const line = await env.DB.prepare('SELECT * FROM voice_lines WHERE client_id = ?1 ORDER BY number LIMIT 1').bind(OWN_ID).first().catch(() => null);
+  if (!line) return { ok: false, error: 'no line to rehearse on' };
+  const j = { calls: [] }, L = rehearsalLine(line, j), { opening, more } = rehearsalOpening(line, j, L);
+  L.heard2 = !!more;
+  const renv = practiceEnv(env, j), out = [];
+  for (const c of (calls || []).slice(0, 6)) {
+    const msgs = [{ r: 'a', t: opening }].concat(more ? [{ r: 'a', t: more }] : []), st = { leads: [], rlang: 'en-US', esTold: false }, tp = { tap: null, tapTold: null, tapN: 0, turn: 0 }, turns = [];
+    for (const said of (Array.isArray(c.turns) ? c.turns : []).filter(x => typeof x === 'string').slice(0, 6)) {
+      const t = await practiceTurn(renv, L, j, msgs, said, st, tp).catch(e => ({ item: { said, reply: '', error: String((e && e.message) || e).slice(0, 120) }, end: true }));
+      turns.push({ said, reply: t.item.reply, walls: t.item.walls, error: t.item.error });
+      if (t.end) break;
+    }
+    out.push({ id: String(c.id || '').slice(0, 40), opening, turns });
+  }
+  return { ok: true, calls: out };
+}
+
 async function rehearseOne(env) {
   let req = null;
   // claimed in one statement, so the rooms running side by side never take the same request. The claim stamps the time,

@@ -161,14 +161,14 @@ async function reviveWorld(map) {
 }
 const bodyOf = m => String(m.raw || '').split('\r\n\r\n').slice(1).join('\n');
 test('K5: a past-customer email carries the business\'s postal address', async () => {
-  const { w, env, row } = await reviveWorld({ address: '103 W Sumter St, Eatonton, GA 31024' });
+  const { w, env, row } = await reviveWorld({ address: '200 Example St, Eatonton, GA 31024' });
   const r = await past.approveRevive(env, { client_id: 'c1', business: 'Lane Plumbing' }, row, '');
   assert.equal(r.body.status, 'sent');
   assert.equal(w.mail.length, 1);
-  assert.match(bodyOf(w.mail[0]), /Lane Plumbing, 103 W Sumter St, Eatonton, GA 31024/);
+  assert.match(bodyOf(w.mail[0]), /Lane Plumbing, 200 Example St, Eatonton, GA 31024/);
 });
 test('K5: with no postal address on file the email waits, and the owner is told what to add', async () => {
-  for (const map of [null, { address: '103 W Sumter St' }]) {   // nothing at all, or a street with no town and ZIP
+  for (const map of [null, { address: '200 Example St' }]) {   // nothing at all, or a street with no town and ZIP
     const { w, DB, env, row } = await reviveWorld(map);
     const r = await past.approveRevive(env, { client_id: 'c1', business: 'Lane Plumbing' }, row, '');
     assert.equal(w.mail.length, 0, 'no email without a postal address');
@@ -178,31 +178,31 @@ test('K5: with no postal address on file the email waits, and the owner is told 
     assert.equal(st.status, 'queued', 'held, not lost: it goes once the address is added');
     assert.match(st.result, /no business address/);
     // the address added: the timer sends it
-    await DB.prepare("INSERT OR REPLACE INTO map_listing (client_id, show, phone, address) VALUES ('c1', 1, '', '103 W Sumter St, Eatonton, GA 31024')").run();
+    await DB.prepare("INSERT OR REPLACE INTO map_listing (client_id, show, phone, address) VALUES ('c1', 1, '', '200 Example St, Eatonton, GA 31024')").run();
     await past.sendHeldRevive(env);
     assert.equal(w.mail.length, 1);
-    assert.match(bodyOf(w.mail[0]), /Lane Plumbing, 103 W Sumter St, Eatonton, GA 31024/);
+    assert.match(bodyOf(w.mail[0]), /Lane Plumbing, 200 Example St, Eatonton, GA 31024/);
   }
 });
 test('K5: only a whole address counts: a street number or box, a town, and a ZIP', async () => {
-  const { env, DB } = await reviveWorld({ address: '103 W Sumter St, Eatonton, GA 31024' });
-  assert.equal(await past.bizAddress(env, 'c1'), '103 W Sumter St, Eatonton, GA 31024');
+  const { env, DB } = await reviveWorld({ address: '200 Example St, Eatonton, GA 31024' });
+  assert.equal(await past.bizAddress(env, 'c1'), '200 Example St, Eatonton, GA 31024');
   assert.equal(await past.bizAddress(env, 'nobody'), '');
-  for (const [a, ok] of [['PO Box 12, Eatonton, GA 31024-0012', true], ['103 W Sumter St', false], ['Eatonton, GA 31024', false], ['103 W Sumter St, Eatonton, GA', false]]) {
+  for (const [a, ok] of [['PO Box 12, Eatonton, GA 31024-0012', true], ['200 Example St', false], ['Eatonton, GA 31024', false], ['200 Example St, Eatonton, GA', false]]) {
     await DB.prepare("UPDATE map_listing SET address = ?1 WHERE client_id = 'c1'").bind(a).run();
     assert.equal(await past.bizAddress(env, 'c1'), ok ? a : '', a);
   }
 });
 test('K5: a review request email carries the address when there is one, and still goes without it', async () => {
   const rv = await import('../src/reviews.js');
-  for (const map of [{ address: '103 W Sumter St, Eatonton, GA 31024' }, null]) {
+  for (const map of [{ address: '200 Example St, Eatonton, GA 31024' }, null]) {
     const { w, env, ex } = await world({ map });
     await rv.ensureReviews(env); await past.ensurePast(env);
     await ex("INSERT INTO biz_customers (client_id, ckey, name, email, agreed, agreed_at, opt_token, source, created, updated) VALUES ('c1', 'e:dana@example.com', 'Dana', 'dana@example.com', 1, 'x', 'ABCDEFGHJKLMNPQR', 'manual', 'x', 'x')");
     await ex("INSERT INTO biz_reviewreq (item_id, client_id, ckey, first, email, job, status, created) VALUES ('rq1', 'c1', 'e:dana@example.com', 'Dana', 'dana@example.com', 'drain', 'pending', 'x')");
     const r = await rv.sendReviewRequest(env, { client_id: 'c1', business: 'Lane Plumbing' }, { id: 'rq1', text: 'Hi Dana, would you leave a review?' }, 'Hi Dana, would you leave a review?');
     assert.equal(r, 'sent');
-    if (map) assert.match(bodyOf(w.mail[0]), /Lane Plumbing, 103 W Sumter St, Eatonton, GA 31024/);
+    if (map) assert.match(bodyOf(w.mail[0]), /Lane Plumbing, 200 Example St, Eatonton, GA 31024/);
     else assert.doesNotMatch(bodyOf(w.mail[0]), /Lane Plumbing, \d/);
   }
 });

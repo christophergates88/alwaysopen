@@ -245,6 +245,7 @@ export async function createCallback(env, line, call, note, slot) {
   await ensureCallbacks(env);
   const tz = await tzFor(env, line.client_id);
   const due = dueFromNote(tz, note.callbackAt, slot) || (slot && slot.at) || (Date.now() + 3600e3);
+  try { await (await import('./ledger.js')).sealRecord(env, { kind: 'consent_spoken', client_id: line.client_id, phone, body: { how: 'asked Max for a call back on this call', call: call.id || '', reason: String(note.reason || '').slice(0, 80), due: new Date(due).toISOString() } }); } catch (e) { /* recorded best effort */ }
   const r = await env.DB.prepare('INSERT INTO callbacks (client_id, call_sid, phone, name, reason, due_at, status, created, urgent) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)')
     .bind(line.client_id, call.id || '', phone, String(note.name || '').slice(0, 60), String(note.reason || '').slice(0, 80), new Date(due).toISOString(), 'pending', new Date().toISOString(), note.urgent ? 1 : 0).run();
   return r && r.meta ? r.meta.last_row_id : null;
@@ -321,6 +322,8 @@ async function callOptedOut(env, cid, phone) {
 export async function stopBoth(env, cid, phone, at) {
   const p10 = ph10(phone), t = at || new Date().toISOString();
   if (!cid || !p10) return;
+  // sealed record (ledger.js): the stop, kept for good
+  try { await (await import('./ledger.js')).sealRecord(env, { kind: 'optout', client_id: cid, phone: p10, body: { lists: ['calls', 'texts'], at: t } }); } catch (e) { /* the lists below still hold */ }
   for (const tb of ['call_optout', 'sms_optout']) {
     try { await env.DB.prepare('CREATE TABLE IF NOT EXISTS ' + tb + ' (client_id TEXT NOT NULL, phone10 TEXT NOT NULL, at TEXT, PRIMARY KEY (client_id, phone10))').bind().run(); } catch (e) { /* already there */ }
     try { await env.DB.prepare('INSERT OR REPLACE INTO ' + tb + ' (client_id, phone10, at) VALUES (?1,?2,?3)').bind(cid, p10, t).run(); } catch (e) { /* the other list still holds */ }

@@ -176,7 +176,11 @@ export async function textedIn(env, cid, from10) {
   const ids = [];
   for (const r of rows) {
     const u = await env.DB.prepare("UPDATE app_followups SET consent = 1, auto_conf = '' WHERE id = ?1 AND auto_conf = 'wait:text'").bind(r.id).run();
-    if (u && u.meta && u.meta.changes) ids.push(r.id);
+    if (u && u.meta && u.meta.changes) {
+      ids.push(r.id);
+      // sealed record (ledger.js): they ticked "text me" when they booked, then texted the business from this number
+      try { await (await import('./ledger.js')).sealRecord(env, { kind: 'consent_text_yes', client_id: cid, phone: from10, body: { how: 'ticked "text me" on the booking page, then texted the business from this number', followup: r.id } }); } catch (e) { /* recorded best effort */ }
+    }
   }
   if (ids.length) { try { await autoCron(env, Date.now(), ids); } catch (e) { /* the timer sends it */ } }
   return ids.length;

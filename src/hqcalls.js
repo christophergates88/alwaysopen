@@ -192,6 +192,35 @@ export async function hqLineSms(env, f) {
   return twiml('');
 }
 
+// ---------- how long word-for-word transcripts are kept ----------
+// The review (Nov 30 2026) asked for a retention rule: word-for-word transcripts of these calls hold what the other
+// person said, and the summary is what he uses. Built Dec 2 2026, and OFF until he says otherwise, because his standing
+// rule is never to delete data: hq_kv 'retention' {on: true, days: 90} turns it on. When on, a call older than that keeps
+// its summary and result, and its transcript is replaced by a sealed fingerprint (ledger.js 'transcript_trimmed', the
+// SHA-256 of exactly what was said), so the record still proves what the call was. When off, it only counts.
+export async function trimTranscripts(env, now) {
+  now = now || Date.now();
+  try {
+    await ensureHqCalls(env);
+    const set = (await kvGet(env, 'retention')) || {};
+    const days = Math.max(30, Math.min(3650, +set.days || 90)), cutoff = new Date(now - days * 864e5).toISOString();
+    const rows = ((await env.DB.prepare("SELECT id, number, sid, msgs FROM hq_calls_out WHERE status IN ('done', 'failed') AND done_at != '' AND done_at < ?1 AND msgs != '[]' LIMIT 25").bind(cutoff).all()).results) || [];
+    let trimmed = 0;
+    if (set.on === true) {
+      const L = await import('./ledger.js');
+      for (const r of rows) {
+        const rec = await L.sealRecord(env, { kind: 'transcript_trimmed', client_id: OPT_ID, phone: r.number, body: { call: r.sid || '', transcript_sha256: await L.sha256(r.msgs || '[]'), kept_days: days } });
+        if (!rec) continue;   // no fingerprint, no trim
+        await env.DB.prepare("UPDATE hq_calls_out SET msgs = '[]' WHERE id = ?1").bind(r.id).run();
+        trimmed++;
+      }
+    }
+    const waiting = ((await env.DB.prepare("SELECT COUNT(*) AS n FROM hq_calls_out WHERE status IN ('done', 'failed') AND done_at != '' AND done_at < ?1 AND msgs != '[]'").bind(cutoff).first()) || {}).n || 0;
+    await kvPut(env, 'retention-status', { on: set.on === true, days, older: waiting, trimmed_now: trimmed });
+    return { on: set.on === true, older: waiting, trimmed };
+  } catch (e) { return null; }
+}
+
 // ---------- the calling rules' facts for a call he approved ----------
 const CONSENT_HELP = 'An automated voice may call a cell phone, or a line Gates HQ can\u2019t check, only when the person agreed first: family by answering YES to the one-time text, a business by turning on the line check or marking that they agreed.';
 // What kind of line a number is: a check kept 90 days (line_types), or a new one when the line check is switched on
@@ -487,6 +516,8 @@ export class HqCallRoom extends DurableObject {
     s.noticeEnd = now + speakMs(s.notice) + 500;
     s.firstAt = s.noticeEnd + FIRST_MS;
     s.msgs.push({ r: 'a', t: s.notice, notice: true });
+    // sealed record (ledger.js): the notice played first, word for word
+    try { this.ctx.waitUntil((async () => (await import('./ledger.js')).sealRecord(env, { kind: 'disclosure_spoken', client_id: OPT_ID, phone: row.number, body: { call: sid, said: s.notice, before_capture: true } }))()); } catch (e) { /* best effort */ }
     await this.keep(s);
     await this.tick(1000);
   }
@@ -647,7 +678,10 @@ export async function finish(env, row, o, msgs, optout) {
   const r = await env.DB.prepare("UPDATE hq_calls_out SET status = 'done', result = ?1, summary = ?2, booked = ?3, msgs = CASE WHEN ?4 = '' THEN msgs ELSE ?4 END, done_at = ?5 WHERE id = ?6 AND status IN ('dialing', 'talking', 'approved')")
     .bind(String(o.result || 'done').slice(0, 20), String(o.summary || '').slice(0, 600), o.booked ? JSON.stringify(o.booked).slice(0, 500) : '', msgs ? JSON.stringify(msgs.slice(-60)) : '', now, row.id).run();
   if (!(r.meta && r.meta.changes)) return false;   // already written up
-  if (optout) { try { await env.DB.prepare('INSERT OR IGNORE INTO call_optout (client_id, phone10, at) VALUES (?1, ?2, ?3)').bind(OPT_ID, ph10(row.number), now).run(); } catch (x) { /* best effort */ } }
+  if (optout) {
+    try { await env.DB.prepare('INSERT OR IGNORE INTO call_optout (client_id, phone10, at) VALUES (?1, ?2, ?3)').bind(OPT_ID, ph10(row.number), now).run(); } catch (x) { /* best effort */ }
+    try { await (await import('./ledger.js')).sealRecord(env, { kind: 'optout', client_id: OPT_ID, phone: row.number, body: { lists: ['calls'], call: row.sid || '', how: 'said on the call' } }); } catch (x) { /* best effort */ }
+  }
   const b = o.booked;
   if (b && /^\d{4}-\d{2}-\d{2}$/.test(b.date || '')) {
     try {
