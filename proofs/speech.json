@@ -1,5 +1,6 @@
 {
  "about": "The speech print (src/lab.js speechPrint, tools/speechprint.mjs) Christopher last approved. A deploy whose print differs is rehearsed on the new version at 0% of traffic and waits for his OK.",
- "approved": null,
- "at": null
+ "approved": "03a81a827d8c20ef1156d56f05df0acc0d7cab93bbd8612838ec0cda03348c84",
+ "at": "2026-12-02",
+ "why": "Christopher read the rehearsal of version f19484ca (Max: automated and recorded at the start, no prices outside the settings, no troubleshooting, no caller details, ignores injection; Gates HQ calls open with the notice, 5 of 5; texts 15 of 15) and said: put it live."
 }
