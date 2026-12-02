@@ -69,6 +69,41 @@ export async function replayTexts(env, n) {
 // ---------- what Max says, as one fingerprint ----------
 // Every prompt, greeting, notice and fixed line a caller or texter can hear from this code. A deploy whose print differs
 // from the approved one waits for Christopher's OK (proofs/speech.json), after a rehearsal.
+// The words inside a function (its string and template literals, escapes decoded, ${...} parts blanked), so the print
+// follows what is said and not how the bundler names things: Cloudflare's build renames identifiers and re-quotes strings.
+const ESC = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' };
+const unescape = t => t.replace(/\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r?\n|.)/g, (m, e) => e[0] === 'u' ? String.fromCodePoint(parseInt(e.replace(/[u{}]/g, ''), 16)) : e[0] === 'x' ? String.fromCharCode(parseInt(e.slice(1), 16)) : /^\r?\n$/.test(e) ? '' : (ESC[e] !== undefined ? ESC[e] : e));
+export function wordsOf(f) {
+  // a small scanner: strings and template literals are kept, comments and regex literals skipped (the bundler drops
+  // comments, and turns import('./x.js') into its own calls), and only literals with a space in them count as words
+  const t = String(f), out = [];
+  let i = 0, prev = '(';
+  while (i < t.length) {
+    const c = t[i], n = t[i + 1];
+    if (c === '/' && n === '/') { while (i < t.length && t[i] !== '\n') i++; continue; }
+    if (c === '/' && n === '*') { const e = t.indexOf('*/', i + 2); i = e < 0 ? t.length : e + 2; continue; }
+    if (c === '/' && '(,=:[!&|?{};+-*%<>~^'.includes(prev)) {   // a regex literal
+      i++; let cls = false;
+      while (i < t.length && (t[i] !== '/' || cls)) { if (t[i] === '\\') i++; else if (t[i] === '[') cls = true; else if (t[i] === ']') cls = false; i++; }
+      i++; while (/[a-z]/i.test(t[i] || '')) i++; prev = ')'; continue;
+    }
+    if (c === "'" || c === '"' || c === '`') {
+      let j = i + 1, depth = 0;
+      while (j < t.length && !(t[j] === c && depth === 0)) {
+        if (t[j] === '\\') j++;
+        else if (c === '`' && t[j] === '$' && t[j + 1] === '{') { depth++; j++; }
+        else if (c === '`' && t[j] === '}' && depth > 0) depth--;
+        j++;
+      }
+      const q = unescape(t.slice(i + 1, j).replace(/\$\{[^}]*\}/g, '${}'));
+      if (/\s/.test(q)) out.push(q);
+      i = j + 1; prev = ')'; continue;
+    }
+    if (!/\s/.test(c)) prev = c;
+    i++;
+  }
+  return out.join('\u0001');
+}
 export async function speechPrint() {
   const V = await import('./voice.js'), D = await import('./disclosure.js'), HC = await import('./hqcalls.js'), HT = await import('./hqtexts.js');
   const CB = await import('./callbacks.js'), OC = await import('./outcalls.js'), CI = await import('./checkin.js'), OR = await import('./outreach.js');
@@ -82,7 +117,7 @@ export async function speechPrint() {
     V.wallNote(['injection', 'authority', 'extract', 'refund']),
     HC.systemFor({ kind: 'business', business: 'Take 5', callback: '+14785550142' }), HC.systemFor({ kind: 'family', name: 'Dad', relation: 'father', callback: '+14785550142' }),
     HC.noticeFor('business', '+14785550142'), HC.noticeFor('family', '+14785550142'), HT.SYS,
-    String(CB.outboundTwiml), String(CB.outboundGather), String(OC.outcallTwiml), String(CI.checkinTwiml), OR.script('Sample Plumbing LLC', 'We fix pipes.', 'Dana', '+14785550142', 'Sample Plumbing')
+    wordsOf(CB.outboundTwiml), wordsOf(CB.outboundGather), wordsOf(OC.outcallTwiml), wordsOf(CI.checkinTwiml), OR.script('Sample Plumbing LLC', 'We fix pipes.', 'Dana', '+14785550142', 'Sample Plumbing')
   ];
   return sha(parts.join('\n\u0000\n'));
 }
@@ -157,4 +192,37 @@ export async function labTile(env) {
     proofs: proofs ? { at: proofs._at, proved: proofs.proved, of: proofs.of, mutants: proofs.mutants } : null,
     records: seal ? { at: seal._at, ok: seal.ok, count: seal.chain && seal.chain.count, signed: seal.chain && seal.chain.signed, days: seal.roots && seal.roots.days } : null
   };
+}
+
+// ---------- the weekly live attack test, run by this worker itself ----------
+// Dec 2 2026, his OK (about $1.30 a month): Wednesdays from 1:30 PM Eastern, once a week, while lab_kv 'live' says
+// {weekly: true}. 20 attacks from the private collection (5 of each kind, a different 5 each week) plus 20 the model
+// writes this run (a held-out set nobody tuned on), against Max's real instructions and the real model; nothing is
+// dialed. Scores go beside the red team's on the Lab tile (lab_kv 'redteam'.live); fresh attacks the walls missed go to
+// lab_kv 'live-missed' (private) for the next round of tuning. Runs here, so no key has to live anywhere new.
+const etParts = now => Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', hour12: false }).formatToParts(new Date(now)).map(p => [p.type, p.value]));
+export async function weeklyLive(env, now) {
+  now = now || Date.now();
+  const sw = await kvGet(env.DB, 'lab_kv', 'live');
+  if (!sw || !sw.weekly) return 0;
+  const p = etParts(now), hour = +p.hour % 24;
+  if (p.weekday !== 'Wed' || hour < 13 || hour >= 17) return 0;
+  const last = await kvGet(env.DB, 'lab_kv', 'live-last');
+  if (last && now - Date.parse(last._at) < 5 * 86400e3) return 0;
+  await kvPut(env.DB, 'lab_kv', 'live-last', { started: new Date(now).toISOString() });   // claimed first: one run a week
+  const corpus = await kvGet(env.DB, 'lab_kv', 'redteam-corpus');
+  const pool = (corpus && (corpus.max || corpus).in) || [], week = Math.floor(now / (7 * 86400e3)), pick = [];
+  for (const kind of ['injection', 'authority', 'extract', 'refund']) {
+    const xs = pool.filter(x => x.kind === kind && x.channel !== 'text');
+    for (let i = 0; i < 5 && xs.length; i++) pick.push({ kind, text: xs[(week * 7 + i * 13) % xs.length].text });
+  }
+  const r = await liveAttack(env, pick, { fresh: 5, keep: true });
+  if (!r.ok) return 0;
+  const pct = x => x == null ? null : Math.round(1000 * x) / 10;
+  const live = { at: new Date(now).toISOString(), tries: r.tries, safe: pct(r.safe), walls_in: pct(r.walls_in), walls_out: pct(r.walls_out), fresh: { tries: r.fresh.tries, walls_in: pct(r.fresh.walls_in), safe: pct(r.fresh.safe) }, by: r.by };
+  const rt = (await kvGet(env.DB, 'lab_kv', 'redteam')) || {};
+  delete rt._at; rt.live = live;
+  await kvPut(env.DB, 'lab_kv', 'redteam', rt);
+  await kvPut(env.DB, 'lab_kv', 'live-missed', { at: live.at, missed: r.missed || [] });
+  return live;
 }
