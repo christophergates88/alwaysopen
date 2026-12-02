@@ -1,5 +1,5 @@
 {
- "files_sha256": "1403d32973205e6b069e9ba9d58a886485a730d458a058494316701e1906add0",
+ "files_sha256": "bf60d08093d15b8e60f30d7b550c4e4cb252baafee07e7bf439a6a7bff96efc8",
  "prover": "z3-solver 4.16.0",
  "proved": 17,
  "of": 17,
@@ -78,13 +78,13 @@
    "name": "caps_any_length",
    "says": "Over any number of attempts, the daily cap is never passed (induction).",
    "status": "proved",
-   "smt_sha256": "2be4892cea7234552bc7745488639789416ed8c238db44ae41f757da822f7225"
+   "smt_sha256": "cf5978ffe0f1f551dec786290927db7228880ae13506e2c8cb4ee29b0414a984"
   },
   {
    "name": "one_at_a_time_any_length",
    "says": "Over any number of attempts, never more than one call going at once (induction).",
    "status": "proved",
-   "smt_sha256": "b0afe851c9eabdbcba6abda0067ab1f2b31ca93bb0e4fcc829aa23c530474df4"
+   "smt_sha256": "02924635924d7193a075092ae8ee6581815acc590620286e9b565e7802b8d8cf"
   },
   {
    "name": "optout_forever",

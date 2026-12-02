@@ -376,7 +376,7 @@ export async function placeCall(env, line, row, kind, extra) {
 export async function dialOut(env, line, to, path, statusPath, extra, gate) {
   if (!gate || !gate.kind) return { ok: false, why: 'no calling rules for this call' };
   const d = await dialGate(env, Object.assign({ to, from: line.number }, gate), gate.now);
-  if (!d.ok) { if (globalThis.process && process.env.DIAL_DEBUG) console.error('DIAL HELD', gate.kind, to, d.why); return { ok: false, why: 'held by the calling rules: ' + d.why.join('; '), rules: d.why, later: d.later }; }
+  if (!d.ok) { return { ok: false, why: 'held by the calling rules: ' + d.why.join('; '), rules: d.why, later: d.later }; }
   const base = { To: to, From: line.number, Url: SITE + path, Method: 'POST', StatusCallback: SITE + statusPath, StatusCallbackMethod: 'POST', Timeout: '25', MachineDetection: 'Enable' };
   const all = Object.assign(base, extra || {});
   for (const k of Object.keys(all)) if (all[k] == null) delete all[k];

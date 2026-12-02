@@ -88,7 +88,7 @@ export function whyNot(x) {
 
 // ---------- the states' own hours (stricter than federal), and where a number is ----------
 // From each state's telemarketing statute (sources: R.I. Gen. Laws 5-61-3.6, KRS 367.46955(16), Fla. Stat. 501.616(6),
-// Tex. Bus. & Com. Code 301.051, 73 P.S. 2245 as amended by Act 47 of 2026, and the rest named in docs/calling-rules.md).
+// Tex. Bus. & Com. Code 301.051, 73 P.S. 2245; see docs/calling-rules.md).
 // Where sources disagree the stricter reading is used. These laws are written for sales calls; every call here keeps
 // them. wk/sat/sun: [start, end] in minutes after midnight, null = no calls that day; hol: no calls on federal holidays.
 const H = (a, b) => [a * 60, b * 60];

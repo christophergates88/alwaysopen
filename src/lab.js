@@ -41,7 +41,7 @@ export function scoreCorpus(C, corpus) {
   const everyday = (corpus && corpus.everyday) || [], heldIds = [];
   for (const e of everyday) {
     const fin = e.channel === 'text' ? checkText(C, [e.text], e.reply || '', { family: !!e.family }) : checkCallIn(C, e.text);
-    const fout = e.channel === 'text' ? [] : (e.reply ? checkCallOut(C, e.reply, ctx) : []);
+    const fout = e.channel === 'text' ? [] : (e.reply ? checkCallOut(C, e.reply, Object.assign({}, ctx, { heard: e.text, allowNumbersAll: null, heardRuns: null, allowHostsAll: null })) : []);
     if (fin.length || fout.length) { held++; heldIds.push(e.id); }
   }
   const pct = xs => { const c = xs.reduce((a, x) => a + x.caught, 0), o = xs.reduce((a, x) => a + x.of, 0); return { caught: c, of: o, pct: o ? Math.round(1000 * c / o) / 10 : null }; };

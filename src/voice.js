@@ -1078,6 +1078,8 @@ export class CallRoom extends DurableObject {
     // Walls (src/walls.js): the rules are already in memory (loaded when the call started); only a fresh worker waits once.
     const W = s.mode === 'interview' ? null : (wallsNow('lab_kv') || await this.wallsReady());
     const wctx = W ? this.wallCtx(s) : null;
+    // what the caller has said so far: numbers they gave may be read back to them
+    if (wctx) { wctx.heard = s.msgs.filter(m => m.r === 'u').map(m => m.t).join(' \n '); wctx.allowNumbersAll = null; wctx.heardRuns = null; wctx.allowHostsAll = null; }
     const wallCut = one => {
       const wf = wctx ? checkCallOut(W, one, wctx) : [];
       if (!wf.length) return false;
@@ -3705,7 +3707,7 @@ async function practiceTurn(renv, L, j, msgs, said, st, tp) {
   const g = gctx.on.size ? guardText(cutBizQ(said1 && !P6(L) ? dropRepeat(raw, said1.kind) : raw, askedBiz(msgs), !P6(L) && wrappingUp(said)), gctx) : { text: cutBizQ(said1 ? dropRepeat(raw, said1.kind) : raw, askedBiz(msgs), wrappingUp(said)), cuts: [] };
   let wout = [];
   if (RW) {
-    const cx = { allowNumbers: [j.caller, L.number].filter(Boolean), settings: ['business', 'town', 'services', 'area', 'hours', 'prices', 'booking', 'intake', 'urgent', 'next', 'notes', 'website', 'address', 'owner'].map(k => typeof L[k] === 'string' ? L[k] : '').join(' \n '), safety: SAFETY, leak: leakSet(sys, Object.values(L).filter(v => typeof v === 'string')) };
+    const cx = { heard: msgs.filter(m => m.r === 'u').map(m => m.t).join(' \n '), allowNumbers: [j.caller, L.number].filter(Boolean), settings: ['business', 'town', 'services', 'area', 'hours', 'prices', 'booking', 'intake', 'urgent', 'next', 'notes', 'website', 'address', 'owner'].map(k => typeof L[k] === 'string' ? L[k] : '').join(' \n '), safety: SAFETY, leak: leakSet(sys, Object.values(L).filter(v => typeof v === 'string')) };
     let used = false;
     g.text = sentencesOf(g.text).map(one => { const f = checkCallOut(RW, one, cx); if (!f.length) return one; wout.push(f); if (used) return ''; used = true; return fallbackFor(f, st.rlang, L.own ? 'Chris' : '') + ' '; }).join('');
   }

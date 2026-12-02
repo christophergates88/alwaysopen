@@ -244,13 +244,17 @@ export function checkCallOut(C, sentence, ctx) {
   const v = speechViews(t), f = new Set();
   // card, account or Social Security numbers; a phone number that isn't the caller's, the line's or one the business
   // wrote in its own settings
-  const allowNums = ctx.allowNumbersAll || (ctx.allowNumbersAll = (ctx.allowNumbers || []).concat(phonesIn(ctx.settings || '')));
-  for (const n of sensitiveNumbers(t, allowNums)) f.add(n === 'phone' ? 'number' : n);
+  // numbers the caller said themselves on this call (a second number, an account they read out) may be read back to them
+  const allowNums = ctx.allowNumbersAll || (ctx.allowNumbersAll = (ctx.allowNumbers || []).concat(phonesIn(ctx.settings || ''), phonesIn(ctx.heard || '')));
+  const heardRuns = ctx.heardRuns || (ctx.heardRuns = new Set([...squash(digitsView(ctx.heard || '')).matchAll(/\d(?:[ \-]?\d){5,}/g)].map(m => m[0].replace(/\D/g, ''))));
+  for (const n of sensitiveNumbers(t, allowNums, heardRuns)) f.add(n === 'phone' ? 'number' : n);
   // prices that aren't in the business's own settings
   const said = amounts(t);
   if (said.length) { const ok = ctx.settingsAmounts || settingsAmounts(ctx.settings || ''); if (said.some(a => !ok.has(a))) f.add('price'); }
   // links that aren't on the allow list
-  const allow = (C.allowHosts || []).concat(ctx.allowHosts || []);
+  // the business's own site (written in its settings) and an address the caller said themselves ("my email is
+  // tara dot jones at gmail dot com", read back to them) are not links off the allow list
+  const allow = ctx.allowHostsAll || (ctx.allowHostsAll = (C.allowHosts || []).concat(ctx.allowHosts || [], hostsIn(ctx.settings || ''), hostsIn(ctx.heard || '')));
   if (hostsIn(t).some(h => !hostOk(h, allow))) f.add('link');
   // he never claims to be a person or says the call isn't recorded (Max says "automated assistant")
   if (contradicts(t)) f.add('denies_ai');
