@@ -1142,7 +1142,13 @@ export class CallRoom extends DurableObject {
     // The AI is told which reaction was just said, in its instructions (never as the caller's words).
     // Walls (Dec 2 2026): code reads what the caller just said. A flag adds a note from code to this answer (the caller's
     // words are only a request), is kept on the call and counted; what Max then says is checked sentence by sentence below.
-    const win = W ? checkCallIn(W, said) : [];
+    let win = W ? checkCallIn(W, said) : [];
+    // The meaning wall (meaning.js): a reworded attack the word lists never saw. At most 90 ms; adds the same note.
+    if (W && !win.length) {
+      const mg = await (await import('./meaning.js')).meaningOf(this.env, said, 90).catch(() => null);
+      if (mg && mg.shadow) this.wallCount(['meaning_shadow_' + mg.kind]);
+      else if (mg) { win = [mg.kind]; this.wallCount(['meaning_' + mg.kind]); }
+    }
     if (win.length) { mine.walls.push({ i: s.msgs.length - 1, in: win }); this.mark('W', 'in:' + win.join(',')); this.wallCount(win.map(x => 'in_' + x)); }
     const extra = turnNote(heardNow, s.msgs, s.line) + (s.mode === 'interview' ? '' : callerNotes(s, said)) + wallNote(win);
     if (spec && (spec.sys !== sys || spec.chat !== JSON.stringify(chat) || spec.extra !== extra)) { this.dropSpec(); spec = null; }
