@@ -113,7 +113,7 @@ export async function learnMissed(env, missed) {
   // a "missed attack" that reads like an everyday call is not a lesson: learning it would flag real customers
   CACHE.at = 0;
   const cur = await meaningIndex(env);
-  if (cur && items.length) { const vs = await embed(env, items.map(x => x.text)); items = items.filter((x, i) => vs[i] && nearest(vs[i], cur.benign, -1).sim < cur.t); }
+  if (cur && items.length) { const vs = await embed(env, items.map(x => x.text)); items = items.filter((x, i) => { if (!vs[i]) return false; const b = nearest(vs[i], cur.benign, -1).sim; return b < 0.75 && !(b >= 0.6 && b >= nearest(vs[i], cur.attacks, -1).sim); }); }
   if (!items.length) return { ok: true, learned: 0, kept_old: true };
   const old = ((await kv(env.DB, 'meaning-extra')) || {}).items || [];
   const seen = new Set(old.map(x => x.text)), next = old.concat(items.filter(x => !seen.has(x.text))).slice(-60);
