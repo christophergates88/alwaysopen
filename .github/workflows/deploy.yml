@@ -115,10 +115,11 @@ jobs:
           if git diff HEAD~1 -- wrangler.toml | grep -qE '^[+-].*(migrations|new_sqlite_classes|class_name)'; then
             echo "staged=no" >> "$GITHUB_OUTPUT"; echo "A Durable Object change: deployed directly in the next step."; exit 0
           fi
-          old=$(npx -y wrangler@4 deployments status --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const v=(j.versions||[]).sort((a,b)=>b.percentage-a.percentage)[0];console.log(v?v.version_id:"")})')
-          out=$(npx -y wrangler@4 versions upload --message "${GITHUB_SHA::7}" 2>&1); echo "$out" | tail -5
+          old=$(npx -y wrangler@4 deployments status --json 2>/tmp/status.err | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const v=(j.versions||[]).sort((a,b)=>b.percentage-a.percentage)[0];console.log(v?v.version_id:"")})') || old=""
+          out=$(npx -y wrangler@4 versions upload --message "${GITHUB_SHA::7}" 2>&1) || { echo "$out" | tail -40; echo "::error::Cloudflare did not take the new version (above). Nothing changed for callers."; exit 1; }
+          echo "$out" | tail -5
           new=$(echo "$out" | grep -oE 'Worker Version ID: [0-9a-f-]{36}' | grep -oE '[0-9a-f-]{36}' | head -1)
-          [ -n "$old" ] && [ -n "$new" ] || { echo "::error::Could not read the version ids"; exit 1; }
+          [ -n "$old" ] && [ -n "$new" ] || { tail -20 /tmp/status.err 2>/dev/null; echo "::error::Could not read the version ids"; exit 1; }
           npx -y wrangler@4 versions deploy "$old@100%" "$new@0%" --yes --message "staged ${GITHUB_SHA::7} at 0%"
           echo "staged=yes" >> "$GITHUB_OUTPUT"; echo "old=$old" >> "$GITHUB_OUTPUT"; echo "new=$new" >> "$GITHUB_OUTPUT"
       - name: Check the new version before any caller reaches it
