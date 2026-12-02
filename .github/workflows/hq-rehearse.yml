@@ -15,4 +15,11 @@ jobs:
           WHAT: ${{ github.event.inputs.what }}
         run: |
           curl -sS -m 290 -X POST -H "x-key: $OPS_KEY" -H "content-type: application/json" -d "{\"what\":\"${WHAT:-all}\"}" https://alwaysopenoffice.com/ops/hq-rehearse > out.json || true
-          python3 -c "import json;print(json.dumps(json.load(open('out.json')),indent=1,ensure_ascii=False))" || cat out.json
+          # Dec 2 2026: this repo is public, so the log shows only pass or fail per practice run (the words can carry his
+          # own details); the full transcripts are on the site, read privately.
+          python3 -c "
+          import json
+          o = json.load(open('out.json'))
+          for t in o.get('texts', []): print('text ', t.get('tag'), 'ok' if t.get('ok') else 'NOT OK', t.get('action'))
+          for c in o.get('calls', []): print('call ', c.get('tag'), 'ok' if all((c.get('checks') or {}).values()) else 'NOT OK', c.get('ended'))
+          " || echo "No answer from the site" 
