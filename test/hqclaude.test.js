@@ -38,3 +38,23 @@ test('the entrypoint answers through the same call', async () => {
   assert.equal(r.ok, false);
   assert.match(r.error, /not set up/);
 });
+
+test('labSync: Gates HQ 2 hands over the private rules and collection through the binding; counts come back', async () => {
+  const { register } = await import('node:module');
+  register('./rehearsal/hooks.mjs', import.meta.url);
+  const { makeDB } = await import('./rehearsal/harness.js');
+  const { HqClaude } = await import('../src/hqclaude.js');
+  const DB = makeDB(), ep = new HqClaude({}, { DB });
+  const bundle = { v: 3, sets: { call_in_refund: { f: 'i', p: ['\\brefund'] } } };
+  const r = await ep.labSync({ max: bundle, hq: bundle, corpus: { max: { in: [{ kind: 'refund', text: 'refund please' }] } }, redteam: { caught: 100 } });
+  assert.equal(r.ok, true);
+  assert.equal(r.out.max.sets, 1);
+  assert.equal(JSON.stringify(r).includes('refund please'), false, 'no attack text comes back');
+  assert.equal(JSON.parse((await DB.prepare("SELECT v FROM lab_kv WHERE k = 'walls'").first()).v).v, 3);
+  assert.ok(await DB.prepare("SELECT 1 FROM hq_kv WHERE k = 'walls'").first());
+  await ep.labSync({ redteam: { heldout: 50 } });
+  const rt = JSON.parse((await DB.prepare("SELECT v FROM lab_kv WHERE k = 'redteam'").first()).v);
+  assert.deepEqual([rt.caught, rt.heldout], [100, 50], 'scores merge');
+  const bad = await ep.labSync({ max: { sets: { x: { f: 'i', p: ['('] } } } });
+  assert.equal(bad.out.max.ok, false, 'rules that do not compile are refused');
+});
