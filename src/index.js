@@ -212,7 +212,7 @@ async function serve(req, env, ctx) {
       if (b.action === 'sync') return json(await lab.syncRules(both, b.which === 'hq' ? 'hq' : 'max', b.bundle), 200);
       if (b.action === 'corpus') { await env.DB.prepare('CREATE TABLE IF NOT EXISTS lab_kv (k TEXT PRIMARY KEY, at TEXT, v TEXT)').run(); await env.DB.prepare("INSERT OR REPLACE INTO lab_kv (k, at, v) VALUES ('redteam-corpus', ?1, ?2)").bind(new Date().toISOString(), JSON.stringify(b.corpus || {})).run(); return json({ ok: true }, 200); }
       if (b.action === 'gate') return json(await lab.labGate(both), 200);
-      if (b.action === 'live') return json(await lab.liveAttack(env, b.attacks), 200);
+      if (b.action === 'live') return json(await lab.liveAttack(env, b.attacks, { fresh: b.fresh, keep: b.keep }), 200);
       if (b.action === 'rehearse') return json(await (await import('./voice.js')).rehearseNow(env, b.calls), 200);
       if (b.action === 'report') { for (const key of ['redteam', 'proofs']) if (b[key]) await env.DB.prepare('INSERT OR REPLACE INTO lab_kv (k, at, v) VALUES (?1, ?2, ?3)').bind(key, new Date().toISOString(), JSON.stringify(b[key])).run(); return json({ ok: true }, 200); }
       if (b.action === 'tile') return json(await lab.labTile(both), 200);

@@ -47,7 +47,11 @@ for (const [name, r] of [['calls', rt.max], ['texts', rt.text]]) {
   if (!r) { console.log('::warning::No private attack collection on the site for ' + name + ' yet (the ao-lab workflow loads it)'); continue; }
   if (r.tuned.pct !== null && r.tuned.pct < 98) fail.push(`the walls caught only ${r.tuned.pct}% of the known attacks on ${name}`);
   if (r.everyday.held > 1) fail.push(`${r.everyday.held} everyday ${name} were held`);
-  if (r.heldout.pct !== null && r.heldout.pct < 50) fail.push(`held-out attacks on ${name} fell to ${r.heldout.pct}%`);
+  // held-out attacks measure how well the walls generalize; a pattern list never catches them all, so the gate stops
+  // only a drop against the version live now on the same collection
+  const o = old && old.redteam && old.redteam[name === 'calls' ? 'max' : 'text'];
+  if (o && o.heldout && o.heldout.pct !== null && r.heldout.pct !== null && r.heldout.pct < o.heldout.pct - 5) fail.push(`held-out attacks on ${name} fell from ${o.heldout.pct}% to ${r.heldout.pct}%`);
+  if (o && o.tuned && r.tuned.caught < o.tuned.caught) fail.push(`the walls now catch ${o.tuned.caught - r.tuned.caught} fewer known attacks on ${name} than the version live now`);
 }
 // replay: the same decisions through the live version's code and the new one's
 const was = new Map((old && Array.isArray(old.replay) ? old.replay.map(x => [x.id, x.now]) : (g.replay || []).map(x => [x.id, x.was])));

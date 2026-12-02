@@ -89,3 +89,25 @@ test('the places that make a record: an opt-out, a call placed, a call-back aske
   assert.equal(JSON.parse(placed.body).call_kind, 'callback');
   assert.equal((await L.verify(env)).ok, true);
 });
+
+test('tools/sealverify.mjs checks a saved copy against a pinned key, and catches a changed record', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { writeFileSync, mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const DB = H.makeDB(), env = { DB, SEAL_KEY: key() };
+  await L.ensureLedger(env);
+  for (let i = 0; i < 5; i++) await L.sealRecord(env, { kind: 'consent_spoken', client_id: 'c1', phone: '+1706555012' + i, body: { said: 'yes ' + i } });
+  await L.sealDays(env, null, Date.now() + 2 * 86400e3);
+  const rows = (await DB.prepare('SELECT * FROM seal_log ORDER BY seq').all()).results, roots = (await DB.prepare('SELECT * FROM seal_roots').all()).results;
+  const pk = await L.publicKey(env), dir = mkdtempSync(join(tmpdir(), 'seal-'));
+  const tool = new URL('../tools/sealverify.mjs', import.meta.url).pathname;
+  const run = f => { try { return { code: 0, out: execFileSync(process.execPath, [tool, '--pk', pk, '--file', f], { encoding: 'utf8' }) }; } catch (e) { return { code: e.status, out: String(e.stdout) }; } };
+  writeFileSync(join(dir, 'ok.json'), JSON.stringify({ rows, roots, pk }));
+  const ok = run(join(dir, 'ok.json'));
+  assert.equal(ok.code, 0, ok.out); assert.match(ok.out, /OK: 5 records \(5 signed/);
+  const t = JSON.parse(JSON.stringify(rows)); t[2].body = t[2].body.replace('yes 2', 'no 2');
+  writeFileSync(join(dir, 'bad.json'), JSON.stringify({ rows: t, roots, pk }));
+  const bad = run(join(dir, 'bad.json'));
+  assert.equal(bad.code, 1); assert.match(bad.out, /changed after it was written \(record 3\)/);
+});
