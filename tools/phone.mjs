@@ -88,6 +88,7 @@ const CSS = `
 .aos-card{scroll-snap-align:start;display:flex;flex-direction:column;gap:10px;background:#171C27;border:1px solid #262E40;border-radius:18px;padding:14px;min-width:0}
 .aos-top{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
 .aos-top h3{font-size:1.08rem;color:#ECEEF3}
+.aos-top .soon{color:#A3ACBF;border-color:#3A4357}
 .aos-tag{flex:none;font:600 14px var(--body);padding:3px 9px;border-radius:999px;border:1px solid #3A4357;color:#C9D0DC}
 .aos-tag.p{border-color:rgba(255,106,94,.6);color:#FF8C82}
 .aos-tag.g{border-color:rgba(92,201,164,.55);color:#7FD8B9}
@@ -221,6 +222,7 @@ const CSS = `
 #pricing .addon h3{color:#ECEEF3}
 #pricing .addon .price b{color:#FF8C82}
 #pricing .addon .price span,#pricing .addon .what,#pricing .addon dd{color:#C9D0DC}
+#pricing .addon .avail{color:#5CC9A4}
 #pricing .addon dt{color:#8F98AB}
 #pricing .addon p a,#pricing .addon dd a{color:#FF8C82}
 #pricing .ao-addons .fine{color:#8F98AB!important}
@@ -324,9 +326,9 @@ const CSS = `
 [data-swipe]:not(.aos-rail){display:grid!important;grid-template-columns:none!important;grid-auto-flow:column;grid-auto-columns:88%;gap:12px!important;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scrollbar-width:none;margin-inline:calc(-1*max(16px,env(safe-area-inset-left,0px)));padding:6px max(16px,env(safe-area-inset-left,0px)) 6px;scroll-padding-inline:max(16px,env(safe-area-inset-left,0px));align-items:start;padding-top:16px!important}
 [data-swipe]:not(.aos-rail)::-webkit-scrollbar{display:none}
 [data-swipe]:not(.aos-rail)>*{scroll-snap-align:start;transform:none!important;margin:0!important;min-width:0}
-/* forms that behave on a phone */
+/* forms that behave on a phone (Dec 2, 2026: the send button no longer sticks to the bottom of the screen, where it covered the field being typed in) */
 input,select,textarea{font-size:16px!important}
-.lead button[type=submit]{position:sticky;bottom:12px;width:100%;min-height:52px;z-index:5}
+.lead button[type=submit]{width:100%;min-height:52px}
 .ao-typing .call-float{opacity:0!important;pointer-events:none!important}
 /* tap targets and type */
 .wordmark,.btn{min-height:44px}

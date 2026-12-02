@@ -25,7 +25,7 @@ const clock = clockSVG(sampleClock(), { id: 'wall', size: 300, live: true });
 const tc = timecardNumbers({ calls: 41, booked: 9, kept: 6, due: 6, after: 10, leads: 8, avgJob: 400, winRate: 50, monthlyCents: 29900, back: 155 });
 const tcText = timecardText(tc, 'Max', 'Oct 26–Nov 1');
 
-const NEON = '"Tilt Neon","Archivo",system-ui,sans-serif';
+const NEON = "'Tilt Neon','Archivo',system-ui,sans-serif";   // single quotes: it goes inside style="..." attributes (Dec 2, 2026: double quotes broke the attribute, so the neon signs lost their font, size and glow)
 const glow = (c) => 'text-shadow:0 0 2px #fff,0 0 10px ' + c + ',0 0 24px ' + c;
 // The Competitor Watch card, as the app draws it (rivalspage.js): the sign, the two numbers, the nearby list.
 // Who is on the Competitor Watch list, in each page's own trade. Every business here is made up.
@@ -151,7 +151,7 @@ var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isInter
 frames.forEach(function(f){io.observe(f)})})();`;
 const sectionFor = p => { const frames = framesFor(p); return '<!-- wall:start -->\n<div class="wall" id="wall"><style>' + css + WALL_CSS + '</style>' +
   '<div class="head"><p class="eyebrow">What it looks like</p><h2 id="wall-h">Real screens. Each one is what you get.</h2><p>Not a feature list. These are the actual texts and app screens Always Open sends, filled in for made-up businesses.</p></div>' +
-  '<div class="wall-rail' + (frames.length === 4 ? ' n4' : '') + '" role="list">' + frames.map(f => {
+  '<div class="wall-rail' + (frames.length === 4 ? ' n4' : '') + '" role="list" tabindex="0" aria-label="Real screens">' + frames.map(f => {
     const w = f.w, s = f.scale, fw = Math.round(w * s);
     return '<div class="wall-item" role="listitem"><div class="wall-frame" data-w="' + f.k + '" style="max-width:' + fw + 'px" role="img" aria-label="' + esc(f.name + ': ' + f.cap) + '"><div style="width:' + w + 'px;transform:scale(' + s + ')">' + f.body + '</div></div><h3>' + esc(f.name) + '</h3><p>' + esc(f.cap) + (f.soon ? '<span class="soon" data-launch="' + f.soon + '">Coming soon</span>' : '') + '</p></div>';
   }).join('') + '</div><script>' + WALL_JS + '</script></div>\n<!-- wall:end -->\n'; };

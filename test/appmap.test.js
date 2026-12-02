@@ -52,3 +52,21 @@ test('an empty account sees one honest example caller, with no real-looking name
   assert.match(ex, /A caller/);
   assert.doesNotMatch(ex, /tel:|sms:|\d{3}-\d{4}/, 'no number, nothing that dials');
 });
+
+test('example signs on the owner map never sit on each other or on the You pin (Dec 2, 2026)', () => {
+  const src = html.slice(html.indexOf('function exDots'), html.indexOf('function mapData'));
+  const exDots = new Function(src + '; return exDots;')();
+  for (const [lat, lng] of [[33.3268, -83.3885], [40.71, -74.0], [47.6, -122.3], [25.8, -80.2]]) {
+    // the card's map opens at zoom 10: metres per pixel at this latitude
+    const mpp = 156543.03 * Math.cos(lat * Math.PI / 180) / 1024;
+    const px = d => [((d[1] - lng) * 111320 * Math.cos(lat * Math.PI / 180)) / mpp, -((d[0] - lat) * 110540) / mpp];
+    const signs = exDots(lat, lng).map(px);   // centre of each OPEN sign, about 72 x 24 px
+    const pin = { x0: -26, x1: 26, y0: -44, y1: 0 };   // "You" sits above its point
+    signs.forEach(([x, y], i) => {
+      assert.ok(Math.abs(x) + 36 < 165 && Math.abs(y) + 12 < 125, 'sign ' + i + ' stays inside the card at ' + lat);
+      const hitsPin = x + 36 > pin.x0 && x - 36 < pin.x1 && y + 12 > pin.y0 && y - 12 < pin.y1;
+      assert.ok(!hitsPin, 'sign ' + i + ' clears the pin at ' + lat);
+      signs.forEach(([x2, y2], j) => { if (j > i) assert.ok(Math.abs(x - x2) >= 74 || Math.abs(y - y2) >= 26, 'signs ' + i + ' and ' + j + ' apart at ' + lat); });
+    });
+  }
+});

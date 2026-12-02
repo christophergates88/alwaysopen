@@ -332,6 +332,8 @@ button.sign{font:inherit;background:none;cursor:pointer;-webkit-tap-highlight-co
 .sample{margin:0 0 12px;padding:9px 12px;border-radius:12px;border:1px dashed var(--line);background:var(--soft,transparent);font-size:15px;color:var(--slate)}.sample b{color:var(--ink)}.vers{margin-top:10px;display:grid;gap:10px}.ver{border:1px dashed var(--line);border-radius:12px;padding:10px}.ver .btn{margin-top:8px}
 select{width:100%;border:1.5px solid var(--line);border-radius:12px;background:var(--paper);padding:12px;font-size:16px;color:var(--ink)}
 .form details summary{cursor:pointer;font-weight:600;color:var(--slate);min-height:44px;display:flex;align-items:center}
+.form details summary::before,.call details summary::before{content:'\\25B8';margin-right:6px;font-size:12px}
+.form details[open] summary::before,.call details[open] summary::before{content:'\\25BE'}
 .fold{margin:0 0 10px}
 .fold>summary{list-style:none;cursor:pointer;display:block;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 16px;-webkit-tap-highlight-color:transparent}
 .fold>summary::-webkit-details-marker{display:none}
@@ -753,8 +755,11 @@ function mlLoad(cb){
   sc.src=ML_URL+'.js';sc.onload=function(){fin(!!window.maplibregl);};sc.onerror=function(){fin(false);};document.head.appendChild(sc);
 }
 // six faded spots around the owner, 1.5 to 6 miles out: no names, no trades, no phones
+// Dec 2, 2026: the six example signs sat 2 to 7 miles out, which at the map's zoom piled the OPEN signs on top of each
+// other and on the You pin. Now they alternate between two rings (6.5 and 9 miles, flatter top to bottom to fit the box),
+// a little off even so they don't look stamped, and none lands on the pin.
 function exDots(lat,lng){var o=[];for(var i=0;i<6;i++){var id='example-'+i,h=0;for(var k=0;k<id.length;k++)h=(h*31+id.charCodeAt(k))>>>0;
-  var ang=(i*60+h%37)*Math.PI/180,mi=2+((h*7)%50)/10;o.push([lat+(mi/69)*Math.sin(ang),lng+(mi/(69*Math.cos(lat*Math.PI/180)))*Math.cos(ang)]);}return o;}
+  var ang=(i*60+30+(h%11)-5)*Math.PI/180,mi=(i%2?9:6.5)+((h%9)-4)/10;o.push([lat+(mi*0.7/69)*Math.sin(ang),lng+(mi/(69*Math.cos(lat*Math.PI/180)))*Math.cos(ang)]);}return o;}
 function mapData(cb){
   var m=S.map;if(MAPD&&Date.now()-MAPAT<600000&&MAPD.show===m.show)return cb(MAPD);
   var q=m.placed?'?lat='+m.lat+'&lng='+m.lng:'';
