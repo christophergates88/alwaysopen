@@ -1,0 +1,27 @@
+# Lab ops (Dec 2 2026): run one of the Lab's own checks on the live site by hand and print its numbers.
+# This repo is public, so only counts and scores are printed, never an attack or a rule.
+name: Lab ops
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "meaning (rebuild the meaning wall and score it), tile (the Lab's numbers), live (attack test, about 30 cents)"
+        default: "tile"
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          OPS_KEY: ${{ secrets.LEADS_KEY }}
+          ACTION: ${{ github.event.inputs.action }}
+        run: |
+          case "$ACTION" in
+            meaning) body='{"action":"meaning"}' ;;
+            live) body='{"action":"live","fresh":2,"turns":3}' ;;
+            *) body='{"action":"tile"}' ;;
+          esac
+          curl -sS -m 280 -X POST -H "x-key: $OPS_KEY" -H "content-type: application/json" -d "$body" https://alwaysopenoffice.com/ops/lab > out.json || true
+          python3 -c "
+          import json
+          o = json.load(open('out.json')); o.pop('missed', None)
+          print(json.dumps(o, indent=1))" || echo "No answer from the site"
