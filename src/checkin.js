@@ -89,7 +89,8 @@ export async function checkinCron(env) {
     const claim = await env.DB.prepare("UPDATE checkins SET attempts = attempts + 1, due_at = ?1, result = 'calling' WHERE id = ?2 AND status = 'pending' AND due_at = ?3")
       .bind(nextDay(tz, now), r.id, r.due_at).run();
     if (claim && claim.meta && claim.meta.changes === 0) continue;   // another tick took it
-    const d = await dialOut(env, { number: r.number }, r.phone, '/voice/ci/' + env.VOICE_KEY + '?id=' + r.id, '/voice/cistatus/' + env.VOICE_KEY + '?id=' + r.id);
+    const d = await dialOut(env, { number: r.number }, r.phone, '/voice/ci/' + env.VOICE_KEY + '?id=' + r.id, '/voice/cistatus/' + env.VOICE_KEY + '?id=' + r.id, null, { kind: 'checkin', now, client_id: r.client_id, consent: 1 });
+    if (!d.ok && d.later) { await env.DB.prepare('UPDATE checkins SET attempts = attempts - 1, due_at = ?1, result = ?2 WHERE id = ?3').bind(r.due_at, 'waiting: ' + String(d.why || '').slice(0, 80), r.id).run(); continue; }   // not yet: the try is given back
     if (!d.ok) await env.DB.prepare('UPDATE checkins SET result = ?1 WHERE id = ?2').bind('failed: ' + String(d.why || '').slice(0, 80), r.id).run();
     if (d.ok) { calls++; await logAct(env, { client_id: r.client_id, staff: 'Max' }, 'Max called ' + (r.first || fmtPhone(r.phone)) + ' to check the work held up'); }
   }

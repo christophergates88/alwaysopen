@@ -11,6 +11,9 @@ import fs from 'node:fs';
 import { register } from 'node:module';
 register('./rehearsal/hooks.mjs', import.meta.url);
 const O = await import('../src/outreach.js');
+// Each run starts with the calls before it finished (Twilio's status callback, callbacks.js dialDone): the calling rules
+// keep one call at a time per line (src/callrules.js).
+const cron = async (env, at, o) => { try { await env.DB.prepare('UPDATE dial_log SET done = 1').run(); } catch (e) { /* no calls yet */ } return O.outreachCron(env, at, o); };
 const D = await import('../src/dnclist.js');
 const L = await import('../tools/dncload.mjs');
 const { makeDB } = await import('./rehearsal/harness.js');
@@ -273,7 +276,7 @@ test('the sentence is read too: one that needs a look waits for Christopher, and
   assert.match(r.message, /checking your sentence/);
   assert.equal((await O.outreachState(env, C)).sentenceHeld, true);
   const tw = fakeTwilio();
-  try { await O.outreachCron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK }); } finally { tw.done(); }
+  try { await cron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK }); } finally { tw.done(); }
   assert.equal(tw.calls.length, 0, 'held: nobody is called');
   const rv = await DB.prepare("SELECT id, kind, text FROM outreach_review WHERE client_id = 'c1' AND state = 'held'").first();
   assert.deepEqual([rv.kind, rv.text], ['sentence', 'We help businesses get loans fast.']);
@@ -293,65 +296,65 @@ test('the cron calls only with the kill switch on, on Pro, in business hours, an
   await add(DB, 'c1', '+14785550101');
   const tw = fakeTwilio();
   try {
-    let r = await O.outreachCron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK });
+    let r = await cron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK });
     assert.deepEqual([r.dialed, tw.calls.length], [0, 0], 'kill switch off: nothing');
     await DB.prepare("UPDATE billing_config SET v = '1' WHERE k = 'outreach_enabled'").run();
-    await O.outreachCron(env, Date.parse('2026-11-08T15:00:00Z'), { lookup: BIZ, dncFetch: DNCOK });
+    await cron(env, Date.parse('2026-11-08T15:00:00Z'), { lookup: BIZ, dncFetch: DNCOK });
     assert.equal(tw.calls.length, 0, 'Sunday: not called');
-    r = await O.outreachCron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK });
+    r = await cron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK });
     assert.equal(r.dialed, 1);
     assert.deepEqual(tw.calls.map(x => x.to), ['+14785550101']);
     assert.equal((await DB.prepare("SELECT status FROM outreach_lists WHERE phone = '+14785550101'").first()).status, 'called');
     // the line changed hands since the list was added: a home line now, so it is skipped, not called
     await add(DB, 'c1', '+14785550102'); await add(DB, 'c1', '+14785550103');
-    await O.outreachCron(env, THU_10AM_ET, { lookup: p => p === '+14785550102' ? { type: 'landline', callerType: 'CONSUMER' } : { type: 'mobile', callerType: 'BUSINESS' }, dncFetch: DNCOK });
+    await cron(env, THU_10AM_ET, { lookup: p => p === '+14785550102' ? { type: 'landline', callerType: 'CONSUMER' } : { type: 'mobile', callerType: 'BUSINESS' }, dncFetch: DNCOK });
     assert.equal(tw.calls.length, 1);
     assert.equal((await DB.prepare("SELECT status FROM outreach_lists WHERE phone = '+14785550102'").first()).status, 'skipped: home or personal line (checked before calling)');
     assert.equal((await DB.prepare("SELECT status FROM outreach_lists WHERE phone = '+14785550103'").first()).status, 'skipped: cell phone (checked before calling)');
     // a row in a state we don't call never dials, even if it got onto the list some other way
     await add(DB, 'c1', '+14155550104');
-    await O.outreachCron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK });
+    await cron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK });
     assert.equal(tw.calls.length, 1);
     // off Pro: nothing
     await add(DB, 'c1', '+14785550105');
     await DB.prepare("UPDATE app_clients SET tier = 'Growth' WHERE client_id = 'c1'").run();
-    await O.outreachCron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK });
+    await cron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK });
     assert.equal(tw.calls.length, 1, 'not on Pro: not called');
     await DB.prepare("UPDATE app_clients SET tier = 'Pro' WHERE client_id = 'c1'").run();
     // a paused line calls nobody
     await DB.prepare("UPDATE voice_lines SET on_air = 0").run();
-    await O.outreachCron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK });
+    await cron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK });
     assert.equal(tw.calls.length, 1, 'line paused: not called');
     await DB.prepare("UPDATE voice_lines SET on_air = 1").run();
-    await O.outreachCron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK });
+    await cron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK });
     assert.deepEqual(tw.calls.map(x => x.to), ['+14785550101', '+14785550105']);
   } finally { tw.done(); }
 });
 
-test('limits: 3 a run per client, 50 a day, one Outreach call per business a week across every client, and clients take turns', async () => {
+test('limits: one call at a time per line (Dec 2 2026), 50 a day, one Outreach call per business a week across every client, and clients take turns', async () => {
   const DB = makeDB(), env = { DB, VOICE_KEY: 'k', TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't', DNC_LOGIN_ID: 'k' };
   const C2 = { client_id: 'c2', regulated: 0, tier: 'Pro', business: 'Bolt Hoods' };
   await ready(env); await ready(env, C2);
   for (let i = 0; i < 5; i++) { await add(DB, 'c1', '+1478555016' + i); await add(DB, 'c2', '+1478555017' + i); }
   const tw = fakeTwilio();
   try {
-    await O.outreachCron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK });
-    assert.equal(tw.calls.length, 6, 'three each, both clients');
+    await cron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK });
+    assert.equal(tw.calls.length, 2, 'one at a time from each line: each client’s first');
     assert.deepEqual(tw.calls.slice(0, 2).map(x => x.to).sort(), ['+14785550160', '+14785550170'], 'each client’s first, then each client’s second');
-    await O.outreachCron(env, THU_10AM_ET + 600000, { lookup: BIZ, dncFetch: DNCOK });
-    assert.equal(tw.calls.length, 10, 'the rest on the next run');
+    for (let k = 1; k < 5; k++) await cron(env, THU_10AM_ET + k * 600000, { lookup: BIZ, dncFetch: DNCOK });
+    assert.equal(tw.calls.length, 10, 'the rest, one a run from each line');
     // the daily limit
     for (let i = 0; i < 46; i++) await add(DB, 'c1', '+1706555' + String(1000 + i), { status: 'called', last: new Date(THU_10AM_ET - 3600000).toISOString(), attempts: 1 });
     await add(DB, 'c1', '+14785550199');
-    await O.outreachCron(env, THU_10AM_ET + 1200000, { lookup: BIZ, dncFetch: DNCOK });
+    await cron(env, THU_10AM_ET + 3000000, { lookup: BIZ, dncFetch: DNCOK });
     assert.equal(await attempts(DB, '+14785550199'), 0, '50 in the last day: no more today');
     // another client called this business three days ago: it waits out the week; a business nobody called this week goes
     await add(DB, 'c1', '+14785550188', { status: 'called', last: new Date(THU_10AM_ET - 3 * 86400000).toISOString(), attempts: 1 });
     await add(DB, 'c2', '+14785550188'); await add(DB, 'c2', '+14785550187');
-    await O.outreachCron(env, THU_10AM_ET + 1800000, { lookup: BIZ, dncFetch: DNCOK });
+    await cron(env, THU_10AM_ET + 3600000, { lookup: BIZ, dncFetch: DNCOK });
     assert.equal(await attempts(DB, '+14785550188', 'c2'), 0, 'called by another client this week: waits');
     assert.equal(await attempts(DB, '+14785550187', 'c2'), 1);
-    await O.outreachCron(env, THU_10AM_ET + 5 * 86400000, { lookup: BIZ, dncFetch: DNCOK });   // the next Tuesday, 10 AM
+    await cron(env, THU_10AM_ET + 5 * 86400000, { lookup: BIZ, dncFetch: DNCOK });   // the next Tuesday, 10 AM
     assert.equal(await attempts(DB, '+14785550188', 'c2'), 1, 'a week on: called');
   } finally { tw.done(); }
 });
@@ -476,30 +479,30 @@ test('the cron: no list, nobody is called and Christopher hears why; a listed nu
   const DEC10 = THU_10AM_ET + 35 * 86400000;   // Thursday, Dec 10, 10 AM Eastern
   const tw = fakeTwilio();
   try {
-    await O.outreachCron(env, THU_10AM_ET, { lookup: BIZ });
+    await cron(env, THU_10AM_ET, { lookup: BIZ });
     assert.equal(tw.calls.length, 0, 'no list: not one call');
     assert.ok(await DB.prepare("SELECT 1 AS y FROM ops_alerts WHERE type = 'health:outreach-dnc'").first(), 'Christopher is told the list is what is waiting');
     await loadList(env, ['4785550182']);
-    await O.outreachCron(env, THU_10AM_ET, { lookup: BIZ });
+    await cron(env, THU_10AM_ET, { lookup: BIZ });
     assert.deepEqual(tw.calls.map(x => x.to), ['+14785550181']);
     assert.equal((await DB.prepare("SELECT status FROM outreach_lists WHERE phone = '+14785550182'").first()).status, 'skipped: on the national Do Not Call list (checked before calling)');
     // 35 days on, the same list no longer counts
     await add(DB, 'c1', '+14785550183');
-    await O.outreachCron(env, DEC10, { lookup: BIZ });
+    await cron(env, DEC10, { lookup: BIZ });
     assert.equal(tw.calls.length, 1, 'a list more than 30 days old: not called');
     // a new month's list, and the paid check switched on: no answer from it holds the call; an answer lets it go
     await loadList(env, [], DEC10);
     const paid = Object.assign({}, env, { DNC_LOGIN_ID: 'k' });
-    await O.outreachCron(paid, DEC10, { lookup: BIZ, dncFetch: async () => { throw new Error('down'); } });
+    await cron(paid, DEC10, { lookup: BIZ, dncFetch: async () => { throw new Error('down'); } });
     assert.equal(tw.calls.length, 1, 'the paid check did not answer: no call');
     assert.match((await DB.prepare("SELECT result FROM outreach_lists WHERE phone = '+14785550183'").first()).result, /Do Not Call check did not answer/);
-    await O.outreachCron(paid, DEC10 + 600000, { lookup: BIZ, dncFetch: DNCOK });
+    await cron(paid, DEC10 + 600000, { lookup: BIZ, dncFetch: DNCOK });
     assert.deepEqual(tw.calls.map(x => x.to), ['+14785550181', '+14785550183']);
     // a clean check from the last day isn't done twice
     await add(DB, 'c1', '+14785550184');
     await DB.prepare("UPDATE outreach_lists SET dnc = 'clean', dnc_at = ?1 WHERE phone = '+14785550184'").bind(new Date(DEC10 - 3600000).toISOString()).run();
     const again = fakeDnc();
-    await O.outreachCron(paid, DEC10 + 1200000, { lookup: BIZ, dncFetch: again });
+    await cron(paid, DEC10 + 1200000, { lookup: BIZ, dncFetch: again });
     assert.equal(again.calls, 0, 'checked an hour ago: not checked again');
     assert.deepEqual(tw.calls.map(x => x.to), ['+14785550181', '+14785550183', '+14785550184']);
   } finally { tw.done(); }
@@ -510,9 +513,9 @@ test('the monthly reminder: from day 24, while numbers are waiting, Christopher 
   await ready(env);
   await add(DB, 'c1', '+14785550185');
   const night = Date.parse('2026-11-06T03:00:00Z');   // 10 PM Eastern: nothing is called, the numbers just wait
-  await O.outreachCron(env, night, { lookup: BIZ });
+  await cron(env, night, { lookup: BIZ });
   assert.equal(await DB.prepare("SELECT 1 AS y FROM ops_alerts WHERE type = 'health:outreach-dnc-due'").first(), null, 'a fresh list: no reminder');
-  await O.outreachCron(env, night + 24 * 86400000, { lookup: BIZ });
+  await cron(env, night + 24 * 86400000, { lookup: BIZ });
   assert.ok(await DB.prepare("SELECT 1 AS y FROM ops_alerts WHERE type = 'health:outreach-dnc-due'").first(), 'day 25 of the list: reminded');
   const s = await D.dncListStatus(env, night + 24 * 86400000);
   assert.deepEqual([s.ready, s.days, s.asOf, s.dueBy], [true, 25, '2026-11-04', '2026-12-04']);
@@ -525,7 +528,7 @@ test('every call is written down for good: the exact words, every check and when
   await DB.prepare("UPDATE voice_lines SET owner_set = ?1").bind(JSON.stringify({ ownerName: 'Mike Lane' })).run();
   await add(DB, 'c1', '+14785550191');
   const tw = fakeTwilio();
-  try { await O.outreachCron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK }); } finally { tw.done(); }
+  try { await cron(env, THU_10AM_ET, { lookup: BIZ, dncFetch: DNCOK }); } finally { tw.done(); }
   const c = await DB.prepare('SELECT * FROM outreach_calls').first();
   assert.equal(c.sid, 'CA1');
   assert.equal(c.script, O.script('Ace Hoods LLC', 'We clean commercial kitchen hoods.', 'Mike Lane', '+14785550199', 'Ace Hoods'), 'the exact words');

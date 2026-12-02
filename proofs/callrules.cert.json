@@ -1,0 +1,114 @@
+{
+ "files_sha256": "bf60d08093d15b8e60f30d7b550c4e4cb252baafee07e7bf439a6a7bff96efc8",
+ "prover": "z3-solver 4.16.0",
+ "proved": 17,
+ "of": 17,
+ "mutants": {
+  "killed": 17,
+  "of": 17
+ },
+ "results": [
+  {
+   "name": "hours_federal",
+   "says": "Never before 8 AM or at/after 9 PM where the callee is, in every time zone their area code covers (the account holder ringing their own phone on their own switch is the one exception).",
+   "status": "proved",
+   "smt_sha256": "c08fb24370e1eb915378da3738511ed945d1320fdef7026bdb30a8839b730efa"
+  },
+  {
+   "name": "hours_state",
+   "says": "Never outside the state’s own calling hours when they are stricter, in every zone.",
+   "status": "proved",
+   "smt_sha256": "bbc769da3117522a48ad89679a26d90ba8261ee0dbf7d33f7beaabc8e9a877e6"
+  },
+  {
+   "name": "hours_own",
+   "says": "Never outside the hours of that kind of call (calls for Christopher 8 AM to 8 PM, Outreach 9 to 5, and so on).",
+   "status": "proved",
+   "smt_sha256": "eaa18b7b1971a1b03b5d6f974f44832caffefcc9d8e3183984eaf46164eee873"
+  },
+  {
+   "name": "hours_zone_known",
+   "says": "Never to a number whose time zone is unknown (except the account holder’s own phone).",
+   "status": "proved",
+   "smt_sha256": "582613155dd11f1e36fa1583a8c14efc4d0427dc2ebcf660c582aa70788ad749"
+  },
+  {
+   "name": "optout_never",
+   "says": "Never to a number that said stop (Always Open’s list, his, or the client’s), whoever asks.",
+   "status": "proved",
+   "smt_sha256": "9220d2e64c3ffbaec00596acfe53751d608318ba9ed3f9e89b54b56ae3c63512"
+  },
+  {
+   "name": "sales_dnc",
+   "says": "A sales call never goes to a number on the National Do Not Call list, never with a list more than 31 days old, and never into a skipped state.",
+   "status": "proved",
+   "smt_sha256": "97b503c5078846233ae0e9c5124bdd4d3f4ead4febab65d379acd41b8bf872b6"
+  },
+  {
+   "name": "cell_consent",
+   "says": "An artificial or prerecorded voice never calls a cell phone, or a line of unknown kind, without consent on record.",
+   "status": "proved",
+   "smt_sha256": "6a9b73a54d8125d40f4c55c7f889c4e4168cda37b5411cbd0ee988d3452412e3"
+  },
+  {
+   "name": "sales_written",
+   "says": "A sales call in that voice to anything but a business line needs written consent.",
+   "status": "proved",
+   "smt_sha256": "d642c2bb0bd40948b682a51b6827a8d152fa57b6165ee48d80b14a054b79f8af"
+  },
+  {
+   "name": "caps",
+   "says": "A call never takes the day’s count past the daily cap, or one number past its cap.",
+   "status": "proved",
+   "smt_sha256": "edb99475232ee2d7d612f78bb9d3cbe2ad5a8fd033849351b362444302262c77"
+  },
+  {
+   "name": "one_at_a_time",
+   "says": "Only one call at a time: never while another is still going.",
+   "status": "proved",
+   "smt_sha256": "f184251a27db09c2c81f531163dd185d2961080a48adaf59aa4c467a19c66e3c"
+  },
+  {
+   "name": "notice_first",
+   "says": "A call in that voice always opens with the automated-and-recorded notice before the callee’s words are captured.",
+   "status": "proved",
+   "smt_sha256": "5601539cf5719ce738185b70a73df348b8eb3717e84488ca42b8ca719723fe12"
+  },
+  {
+   "name": "caps_any_length",
+   "says": "Over any number of attempts, the daily cap is never passed (induction).",
+   "status": "proved",
+   "smt_sha256": "cf5978ffe0f1f551dec786290927db7228880ae13506e2c8cb4ee29b0414a984"
+  },
+  {
+   "name": "one_at_a_time_any_length",
+   "says": "Over any number of attempts, never more than one call going at once (induction).",
+   "status": "proved",
+   "smt_sha256": "02924635924d7193a075092ae8ee6581815acc590620286e9b565e7802b8d8cf"
+  },
+  {
+   "name": "optout_forever",
+   "says": "Once a number says stop it stays stopped: the list only grows, and every later attempt is refused (induction).",
+   "status": "proved",
+   "smt_sha256": "12d33fb3f0325289d3813c80b4072551504577b62491f081b19a11603e8a10ac"
+  },
+  {
+   "name": "live_callback",
+   "says": "A call-back a customer asked for can still go out at noon to their cell phone (the rule is not \"never call\").",
+   "status": "proved",
+   "smt_sha256": "a411d208de541461b5aed88754d777c02e231421713b593ea15d247aab85acc6"
+  },
+  {
+   "name": "live_outreach",
+   "says": "A business-to-business Outreach call can still go out at 10 AM to a business landline that is not on the list.",
+   "status": "proved",
+   "smt_sha256": "4b074c697fa513fe19dca9fd056cf6dd8e1fa10f7a0ac551231ea3d55c3b006b"
+  },
+  {
+   "name": "live_urgent_owner",
+   "says": "An owner who switched on \"ring me on an urgent call\" can still be rung at 2 AM.",
+   "status": "proved",
+   "smt_sha256": "d2cbe82ac1aa1dac55c4b1ecf0ed06e72ddea4774053c7fd3a9835b2ffc61b00"
+  }
+ ]
+}

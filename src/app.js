@@ -870,6 +870,8 @@ async function apiFollowup(req, env, ctx, c) {
   const ins = await env.DB.prepare("INSERT INTO app_followups (client_id, kind, name, phone, amount, due, note, consent, status, created, by, hq_synced, appt_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'open', ?9, ?10, 0, ?11)")
     .bind(c.client_id, kind, nm, phone, amount, due, note, consent, now, by, apptAt).run();
   const id = ins && ins.meta && ins.meta.last_row_id;
+  // sealed record (ledger.js): the owner said this customer agreed to calls and texts about it
+  if (consent && id) ctx.waitUntil((async () => { try { await (await import('./ledger.js')).sealRecord(env, { kind: 'consent_form', client_id: c.client_id, phone, body: { how: 'the owner ticked "they said yes to texts and calls"', by, followup: id, about: kind, at: now } }); } catch (e) { /* never stops the work it records */ } })());
   if (consent && kind === 'appointment' && id) ctx.waitUntil(autoCron(env, Date.now(), [id]).catch(() => {}));
   ctx.waitUntil(throttledPing(env, c, 'New follow-up from ' + (c.business || 'a client'), FU_KINDS[kind] + ' for ' + nm + (amount ? ' (' + amount + ')' : '') + (due ? ', due ' + due : '') + '.'));
   return aj({ ok: true, followup: fuOut({ id, kind, name: nm, phone, amount, due, note, status: 'open', created: now, by, done_at: '', consent, appt_at: apptAt }) });

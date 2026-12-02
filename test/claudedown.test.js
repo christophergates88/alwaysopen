@@ -25,16 +25,24 @@ test('Claude unreachable: the text goes to him as "couldn\'t read it", and the r
   assert.match(r.decisions[0].tell, /couldn't read it right now/);
 });
 
+// Gates HQ's private rows (made-up limits, the line check on), as in test/hqcalls.test.js
+const LIMITS = (await import('node:fs')).readFileSync(new URL('./fixtures/call-limits.json', import.meta.url), 'utf8');
+async function privateRows(DB) {
+  await DB.prepare("INSERT OR REPLACE INTO hq_kv (k, at, v) VALUES ('walls', 'x', ?1)").bind(LIMITS).run();
+  await DB.prepare("INSERT OR REPLACE INTO hq_kv (k, at, v) VALUES ('linetype', 'x', '{\"on\":true}')").run();
+}
 test('Claude down two checks running: an approved call waits, he is told once, and it goes when Claude is back', async () => {
   const DB = makeDB(), dials = [], pushes = [];
   globalThis.fetch = async (url, init) => {
     url = String(url);
+    if (url.includes('lookups.twilio.com')) return new Response(JSON.stringify({ line_type_intelligence: { type: 'landline' } }));   // a business landline
     if (url.includes('/Calls.json')) { dials.push(1); return new Response(JSON.stringify({ sid: 'CA' + 'c'.repeat(32) }), { status: 201 }); }
     if (url.includes('ntfy')) { pushes.push(init.headers.Title); return new Response('ok'); }
     return new Response('{}');
   };
   const e = { DB, VOICE_KEY: 'k', TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't', ANTHROPIC_API_KEY: 'x', NTFY_URL: 'https://ntfy.sh/test' };
   await HC.ensureHqCalls(e);
+  await privateRows(DB);
   await DB.prepare("INSERT INTO hq_calls_out (at, number, business, goal, avail, status, approved_at) VALUES (?1, '+14784530000', 'Take 5', 'Book an oil change.', '', 'approved', ?2)").bind(new Date(NOON).toISOString(), new Date(NOON - 60e3).toISOString()).run();
   const health = v => DB.prepare("INSERT OR REPLACE INTO hq_kv (k, at, v) VALUES ('claude-health', ?1, ?2)").bind(new Date(NOON).toISOString(), JSON.stringify(Object.assign({ at: new Date(NOON - 5 * 60e3).toISOString() }, v))).run();
   await health({ ok: false, down_since: new Date(NOON - 20 * 60e3).toISOString() });
@@ -49,6 +57,7 @@ test('Claude down two checks running: an approved call waits, he is told once, a
   // an old "down" (the checks stopped running) never holds a call for good
   const DB2 = makeDB(); const e2 = Object.assign({}, e, { DB: DB2 });
   await HC.ensureHqCalls(e2);
+  await privateRows(DB2);
   await DB2.prepare("INSERT INTO hq_calls_out (at, number, business, goal, avail, status, approved_at) VALUES (?1, '+14784530001', 'Take 5', 'x', '', 'approved', ?2)").bind(new Date(NOON).toISOString(), new Date(NOON - 60e3).toISOString()).run();
   await DB2.prepare("INSERT OR REPLACE INTO hq_kv (k, at, v) VALUES ('claude-health', 'x', ?1)").bind(JSON.stringify({ ok: false, at: new Date(NOON - 4 * 3600e3).toISOString() })).run();
   assert.equal(await HC.hqCallsTick(e2, NOON), 1);

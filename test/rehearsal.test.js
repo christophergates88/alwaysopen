@@ -493,6 +493,7 @@ test('Max calls the owner, asks about the business, and what he heard waits for 
   assert.ok(teach && !teach.done, 'a "Teach Max" setup step is waiting');
   assert.ok(Array.isArray(st.line.know) && st.line.know.some(x => x.key === 'area'), 'the Max tab gets the questions as fields');
   const before = world.dialed.length;
+  await DB.prepare('UPDATE dial_log SET done = 1').run();   // earlier calls in this rehearsal have ended (one call at a time from a line)
   const r = await site.call(A('/api/line'), { json: { action: 'interview', phone: '478 555 0101', by: 'Dana' } });
   assert.equal(r.status, 200, r.text);
   const out = world.dialed[before];

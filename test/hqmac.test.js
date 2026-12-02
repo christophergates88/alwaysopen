@@ -43,5 +43,26 @@ test('nothing else gets through: not the business routes, not the Gates HQ route
   const big = await ep.fetch(req('/ops/hq-plans', { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(400001) }));
   assert.equal(big.status, 413);
   const off = new HqMac(site.ctx, Object.assign({}, env, { LEADS_KEY: '' }));
-  assert.equal((await off.fetch(req('/ops/hq-plans'))).status, 503, 'without its key this worker hands nothing on');
+  assert.equal((await off.fetch(req('/ops/hq-plans'))).status, 200, 'the hand-on no longer needs the ops key (Dec 2 2026)');
+});
+
+test('the shared ops key no longer opens Gates HQ\u2019s routes; Gates HQ\u2019s own Mac key does (Dec 2 2026)', async () => {
+  for (const p of ['/ops/hq-text-queue', '/ops/hq-text']) {
+    const r = await site.call(p, { headers: { 'x-key': env.LEADS_KEY } });
+    assert.equal(r.status, 403, p + ': the ops key is turned away');
+  }
+  const post = await site.call('/ops/hq-plans', { method: 'POST', headers: { 'x-key': env.LEADS_KEY, 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(post.status, 403, 'the ops key can\u2019t send plans');
+  // the one read SensePro still makes with the ops key (where he is): allowed, and counted so the door can be shut later
+  const get = await site.call('/ops/hq-plans', { headers: { 'x-key': env.LEADS_KEY } });
+  assert.equal(get.status, 200);
+  await site.settle();
+  const legacy = await (env.HQDB || DB).prepare("SELECT v FROM hq_kv WHERE k = 'ops-key-legacy'").first();
+  assert.equal(JSON.parse(legacy.v).n >= 1, true, 'counted');
+  const { createHash } = await import('node:crypto');
+  const macKey = 'm'.repeat(40);
+  await (env.HQDB || DB).prepare("INSERT OR REPLACE INTO hq_kv (k, at, v) VALUES ('gates-mac-key-sha', 'x', ?1)").bind(createHash('sha256').update(macKey).digest('hex')).run();
+  assert.equal((await site.call('/ops/hq-text-queue', { headers: { 'x-hq-key': macKey } })).status, 200, 'the Mac with its own key');
+  assert.equal((await site.call('/ops/hq-text-queue', { headers: { 'x-hq-key': 'n'.repeat(40) } })).status, 403, 'any other key');
+  assert.equal((await site.call('/ops/hq-text-queue', { headers: { 'x-hq-internal': 'guess' } })).status, 403, 'the hand-on mark can\u2019t be guessed from outside');
 });

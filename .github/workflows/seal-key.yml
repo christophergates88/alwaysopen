@@ -1,0 +1,31 @@
+# Make the seal key (Dec 2 2026): once, by hand (Actions, "Make the seal key", Run workflow). Makes the Ed25519 key that
+# signs the sealed records (src/ledger.js) and hands it straight to the worker as the SEAL_KEY secret. The private key is
+# never printed, never written to the log or the repo, and the runner's temporary copy is wiped. Only the public key is
+# shown: pin it in the private repo; tools/sealverify.mjs checks every record against it.
+# It refuses to run if SEAL_KEY already exists (a new key would not match the records already signed).
+name: Make the seal key
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  key:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Make the key and give it to the worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          set +x
+          if npx -y wrangler@4 secret list --name alwaysopen 2>/dev/null | grep -q '"SEAL_KEY"'; then
+            echo "::error::The worker already has a SEAL_KEY. Nothing changed."; exit 1
+          fi
+          umask 077
+          d=$(mktemp -d)
+          trap 'shred -u "$d/k.der" 2>/dev/null || true' EXIT
+          openssl genpkey -algorithm ed25519 -outform DER -out "$d/k.der" 2>/dev/null
+          pk=$(openssl pkey -inform DER -in "$d/k.der" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
+          base64 -w0 "$d/k.der" | npx -y wrangler@4 secret put SEAL_KEY --name alwaysopen > /dev/null
+          echo "Seal key made. Public key (pin this): $pk"
+          { echo "## Seal key made"; echo; echo "Public key (pin this in the private repo): \`$pk\`"; } >> "$GITHUB_STEP_SUMMARY"

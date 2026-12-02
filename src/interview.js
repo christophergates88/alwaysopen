@@ -60,7 +60,7 @@ export async function startInterview(env, c, line, phone, dialOut, key) {
   const at = new Date().toISOString();
   const r = await env.DB.prepare("INSERT INTO line_interviews (client_id, number, phone, status, created, updated) VALUES (?1, ?2, ?3, 'calling', ?4, ?4)").bind(c.client_id, line.number, '+1' + d, at).run();
   const id = r.meta.last_row_id;
-  const call = await dialOut(env, { number: line.number }, '+1' + d, '/voice/iv/' + key + '?i=' + id, '/voice/ivstatus/' + key + '?i=' + id);
+  const call = await dialOut(env, { number: line.number }, '+1' + d, '/voice/iv/' + key + '?i=' + id, '/voice/ivstatus/' + key + '?i=' + id, null, { kind: 'interview', client_id: c.client_id, consent: 2 });
   await env.DB.prepare('UPDATE line_interviews SET sid = ?1, status = ?2, result = ?3, updated = ?4 WHERE id = ?5')
     .bind(call.ok ? call.sid : '', call.ok ? 'calling' : 'failed', call.ok ? '' : String(call.why || '').slice(0, 200), new Date().toISOString(), id).run();
   return call.ok ? { ok: true, id, message: 'Max is calling you now. It takes about three minutes.' } : { ok: false, error: 'Max could not place the call. Try again in a minute, or type the answers in below.' };

@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths-ignore: ['docs/**', '**/*.md']
   workflow_dispatch:
+    inputs:
+      speech_ok:
+        description: "Christopher's OK for a change to what Max says (after reading the rehearsal): yes"
+        default: ""
 # Two quick pushes never race: the second waits, so one job can't roll back the other's deploy.
 concurrency: { group: deploy, cancel-in-progress: false }
 jobs:
@@ -12,10 +16,24 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 50 }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Run the tests
         run: node --test test/*.test.js
+      # The Lab gate (Dec 2 2026). Each step below stops the deploy if it fails.
+      - name: Prove the calling rules (Z3) and check the proof certificate matches these exact files
+        run: |
+          npm i --no-save --no-audit --no-fund z3-solver@4.16.0
+          node proofs/prove.mjs --ci
+      - name: Scan for secrets (gitleaks, free)
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks dir . --no-banner --redact --exit-code 1 --config .gitleaks.toml
+          before="${{ github.event.before }}"
+          if [ -n "$before" ] && ! echo "$before" | grep -q '^0*$' && git cat-file -e "$before" 2>/dev/null; then
+            ./gitleaks git . --no-banner --redact --exit-code 1 --config .gitleaks.toml --log-opts="$before..HEAD"
+          fi
       # The check browser is kept between runs, so most deploys don't download it again.
       - name: Keep the check browser between runs
         uses: actions/cache@v4
@@ -86,11 +104,45 @@ jobs:
             sleep 20
           done
           echo "::error::A call stayed live for 40 minutes; not deploying now"; exit 1
-      - name: Deploy worker
+      # The new version goes up at 0% of traffic, is checked there with a version override (its walls against the private
+      # attack collection, the last 50 text decisions replayed, what it says compared with what Christopher approved),
+      # and only then takes every call. A change to a Durable Object class can't go up this way: it deploys directly.
+      - name: Upload the new version at 0% of traffic
+        id: up
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if git diff HEAD~1 -- wrangler.toml | grep -qE '^[+-].*(migrations|new_sqlite_classes|class_name)'; then
+            echo "staged=no" >> "$GITHUB_OUTPUT"; echo "A Durable Object change: deployed directly in the next step."; exit 0
+          fi
+          old=$(npx -y wrangler@4 deployments status --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const v=(j.versions||[]).sort((a,b)=>b.percentage-a.percentage)[0];console.log(v?v.version_id:"")})')
+          out=$(npx -y wrangler@4 versions upload --message "${GITHUB_SHA::7}" 2>&1); echo "$out" | tail -5
+          new=$(echo "$out" | grep -oE 'Worker Version ID: [0-9a-f-]{36}' | grep -oE '[0-9a-f-]{36}' | head -1)
+          [ -n "$old" ] && [ -n "$new" ] || { echo "::error::Could not read the version ids"; exit 1; }
+          npx -y wrangler@4 versions deploy "$old@100%" "$new@0%" --yes --message "staged ${GITHUB_SHA::7} at 0%"
+          echo "staged=yes" >> "$GITHUB_OUTPUT"; echo "old=$old" >> "$GITHUB_OUTPUT"; echo "new=$new" >> "$GITHUB_OUTPUT"
+      - name: Check the new version before any caller reaches it
+        if: steps.up.outputs.staged == 'yes'
+        id: gate
+        env:
+          OPS_KEY: ${{ secrets.LEADS_KEY }}
+          NEW: ${{ steps.up.outputs.new }}
+          SPEECH_OK: ${{ github.event.inputs.speech_ok }}
+        run: node tools/labgate.mjs
+      - name: Upload the rehearsal for Christopher to read
+        if: always() && steps.gate.outputs.rehearsed == 'yes'
+        uses: actions/upload-artifact@v4
+        with: { name: rehearsal, path: rehearsal.md, retention-days: 30 }
+      - name: Put the new version on every call
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         # No fallback config: a deploy that can't bind email fails here and the live site stays on the last good version.
-        run: npx -y wrangler@4 deploy
+        run: |
+          if [ "${{ steps.up.outputs.staged }}" = "yes" ]; then
+            npx -y wrangler@4 versions deploy "${{ steps.up.outputs.new }}@100%" --yes --message "${GITHUB_SHA::7} passed the Lab gate"
+          else
+            npx -y wrangler@4 deploy
+          fi
       - name: Check the live site, and roll back if it is not healthy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -127,6 +179,14 @@ jobs:
           echo "$m" | grep -q '"ok":true' && exit 0
           curl -sS -m 20 -X POST -H "x-key: $OPS_KEY" -H "content-type: application/json" -d "{\"why\":\"the site is live, but the alert email test failed: $(echo "$m" | tr -d '"\\' | cut -c1-200)\"}" https://alwaysopenoffice.com/ops/deploy-failed || true
           exit 1
+      - name: Show the Lab's numbers on the HQ tile
+        if: success()
+        env:
+          OPS_KEY: ${{ secrets.LEADS_KEY }}
+        run: |
+          [ -n "$OPS_KEY" ] || exit 0
+          node -e 'const c=require("./proofs/callrules.cert.json");process.stdout.write(JSON.stringify({action:"report",proofs:{proved:c.proved,of:c.of,mutants:c.mutants,files:c.files_sha256.slice(0,12)}}))' > report.json
+          curl -sS -m 20 -X POST -H "x-key: $OPS_KEY" -H "content-type: application/json" --data @report.json https://alwaysopenoffice.com/ops/lab || true
       - name: Tell Christopher if the deploy failed
         if: failure()
         env:

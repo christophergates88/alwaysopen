@@ -68,7 +68,7 @@ const own = () => {
 };
 
 test('prompt6 on the own line carries the line\'s sales brief, which it used to drop', () => {
-  const p = V.systemPrompt(own(), '+14783652533', 'en-US', false);
+  const p = V.systemPrompt(own(), '+14785550999', 'en-US', false);
   assert.match(p, /On this line:\nCallers are usually business owners\. You are also the live demo/);
   assert.match(p, /you are also the live demo: how you handle this call is what their customers would get/);
   assert.doesNotMatch(p, /front-desk person/, 'not framed as a receptionist');
@@ -77,7 +77,7 @@ test('prompt6 on the own line carries the line\'s sales brief, which it used to 
 });
 
 test('prompt6 on the own line: value before the audit, no wrap-up on a no, never "that is all we do", never "we can\'t"', () => {
-  const p = V.systemPrompt(own(), '+14783652533', 'en-US', false);
+  const p = V.systemPrompt(own(), '+14785550999', 'en-US', false);
   assert.match(p, /Only after you have told them how Always Open would help a business like theirs, and they sound interested, you may offer once: "Want a free audit/);
   assert.doesNotMatch(p, /Once an owner is interested and you know their business and town, you may offer once/);
   assert.match(p, /3\. Once they want the audit or a call back, and not before, get what Chris needs/);

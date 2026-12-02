@@ -132,7 +132,13 @@ async function place(env, r, now) {
   const claim = await env.DB.prepare("UPDATE outcalls SET attempts = attempts + 1, result = 'calling', due_at = ?1 WHERE id = ?2 AND status = 'pending' AND attempts = ?3")
     .bind(new Date(now + 3 * 3600e3).toISOString(), r.id, r.attempts).run();
   if (claim && claim.meta && claim.meta.changes === 0) return false;
-  const d = await dialOut(env, { number: line.number }, r.phone, '/voice/oc/' + env.VOICE_KEY + '?id=' + r.id, '/voice/ocstatus/' + env.VOICE_KEY + '?id=' + r.id);
+  // the owner's own phone on their own switch, or a customer whose yes is on file (the box the owner ticked)
+  const d = await dialOut(env, { number: line.number }, r.phone, '/voice/oc/' + env.VOICE_KEY + '?id=' + r.id, '/voice/ocstatus/' + env.VOICE_KEY + '?id=' + r.id, null,
+    owner ? { kind: 'owner', now, client_id: r.client_id, consent: 2 } : { kind: 'outcall', now, client_id: r.client_id, consent: 1 });
+  if (!d.ok && d.later) {   // the calling rules said "not yet": the try is given back and it goes again in ten minutes
+    await env.DB.prepare('UPDATE outcalls SET attempts = attempts - 1, result = ?1, due_at = ?2 WHERE id = ?3').bind('waiting: ' + String(d.why || '').slice(0, 80), new Date(now + 10 * 60e3).toISOString(), r.id).run().catch(() => {});
+    return false;
+  }
   if (!d.ok) { await env.DB.prepare('UPDATE outcalls SET result = ?1 WHERE id = ?2').bind('failed: ' + String(d.why || '').slice(0, 80), r.id).run().catch(() => {}); return false; }
   const verb = { urgent: 'rang the owner about an urgent call', rundown: 'called the owner with the morning rundown', confirm: 'to confirm the appointment', noshow: 'to offer a new time after a missed visit', onway: 'to say someone is on the way', quote: 'to follow up on the estimate', due: 'to offer the next visit' }[r.kind];
   await logAct(env, { client_id: r.client_id, staff: 'Max' }, owner ? 'Max ' + verb : 'Max called ' + (r.name || fmtPhone(r.phone)) + ' ' + verb);

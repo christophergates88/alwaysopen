@@ -3,6 +3,10 @@ name = "alwaysopen"
 main = "src/index.js"
 compatibility_date = "2026-10-01"
 workers_dev = true
+# Dec 2 2026: Christopher's own details (his email, his cell, the postal address) are not in this public file. They stay
+# set on the worker itself (Cloudflare dashboard, Settings, Variables), and keep_vars keeps them through every deploy.
+# The Lab gate refuses a new version that is missing any of them (src/lab.js labGate config).
+keep_vars = true
 routes = [
   { pattern = "alwaysopenoffice.com", custom_domain = true },
   { pattern = "www.alwaysopenoffice.com", custom_domain = true }
@@ -29,10 +33,10 @@ binding = "HQDB"
 database_name = "alwaysopen"
 database_id = "d1ca8165-65de-4bf3-97a3-899037682ff2"
 
-# Emails each website request to Christopher (Cloudflare Email Routing, verified address).
+# Emails each website request to Christopher (Cloudflare Email Routing: only addresses verified on the account can
+# receive; the code sends to MAIL_TO, kept on the worker, see above).
 [[send_email]]
 name = "EMAIL"
-destination_address = "christophergates.cg@gmail.com"
 
 [[send_email]]
 name = "SEND_MAIL"
@@ -45,11 +49,9 @@ crons = ["*/10 * * * *", "17 12 * * 1"]
 RADAR_TOWNS = "Eatonton, GA|Madison, GA|Greensboro, GA|Milledgeville, GA|Monticello, GA|Gray, GA|Sparta, GA|Macon, GA"
 STORM_COUNTIES = "237:Putnam,009:Baldwin,211:Morgan,133:Greene,141:Hancock,159:Jasper,169:Jones,319:Wilkinson,303:Washington,021:Bibb,289:Twiggs,207:Monroe,217:Newton,297:Walton,219:Oconee,059:Clarke,035:Butts,153:Houston,225:Peach,175:Laurens,167:Johnson,301:Warren,265:Taliaferro,221:Oglethorpe,125:Glascock"
 MAIL_FROM = "forms@alwaysopenoffice.com"
-MAIL_TO = "christophergates.cg@gmail.com"
-# Important phone pushes that can't reach the ntfy app within 10 minutes go here as a text (8 AM to 9 PM Eastern).
-OPS_TEXT_TO = "+14783652533"
-# The postal address every marketing email carries (the free-audit email and its two follow-ups).
-BUSINESS_ADDRESS = "103 W Sumter St, Eatonton, GA 31024"
+# Kept on the worker, not here (keep_vars above): MAIL_TO (where alerts go), OPS_TEXT_TO (important pushes that can't
+# reach the phone app within 10 minutes go there as a text, 8 AM to 9 PM Eastern), BUSINESS_ADDRESS (the postal address
+# every marketing email carries).
 # Shoulder Tap for every line that is not regulated (src/tap.js tapFeature). "0" puts it back on per-line opt-in.
 TAP_LIVE = "1"
 # Real calls on Always Open's line get fact check v2.1 and the call-back limit after they end; a price, plan, timing or
@@ -93,6 +95,10 @@ class_name = "HqCallRoom"
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["HqCallRoom"]
+
+# The version id of the code that answered (the Lab gate reads it, so it knows a version override reached the new version).
+[version_metadata]
+binding = "CF_VERSION"
 
 # Worker logs kept (Nov 5, 2026): two Max calls dropped mid-call and there was nothing to read about why.
 [observability]

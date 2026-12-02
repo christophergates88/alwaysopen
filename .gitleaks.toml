@@ -1,0 +1,17 @@
+# gitleaks (free secret scan) for the deploy gate. The default rules plus the keys this site uses. Test fixtures hold
+# made-up keys on purpose.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "anthropic-key"
+description = "Anthropic API key"
+regex = '''sk-ant-[A-Za-z0-9_\-]{20,}'''
+
+[[rules]]
+id = "twilio-auth"
+description = "Twilio auth token next to its name"
+regex = '''(?i)twilio[_\- ]?auth[_\- ]?token\s*[:=]\s*['"][0-9a-f]{32}['"]'''
+
+[allowlist]
+paths = ['''node_modules/''', '''test/fixtures/''', '''\.wrangler/''']

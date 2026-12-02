@@ -364,7 +364,10 @@ test('9. a check-in is dialed once: answered is done, no answer is tried the nex
   const dialed = to => w.world.dialed.filter(d => d.To === to).length;
   const k = id => w.DB.prepare('SELECT status, attempts, due_at, result FROM checkins WHERE id = ?1').bind(id).first();
   await withClock(T0, () => CI.checkinCron(w.env));
-  assert.equal(dialed('+14785550161'), 1); assert.equal(dialed('+14785550162'), 1);
+  assert.equal(dialed('+14785550161'), 1); assert.equal(dialed('+14785550162'), 0, 'one call at a time from a line (Dec 2 2026)');
+  await w.DB.prepare('UPDATE dial_log SET done = 1').run();   // Sam's call ended (Twilio's status callback)
+  await withClock(T0 + 60e3, () => CI.checkinCron(w.env));
+  assert.equal(dialed('+14785550162'), 1, 'the next one goes once the line is free');
   // Sam picks up and says nothing, twice; Pat does not pick up.
   await withClock(T0, async () => {
     await CI.checkinTwiml(w.env, new URL('https://x/voice/ci/k?id=' + sam), new URLSearchParams({ AnsweredBy: 'human' }));
@@ -378,6 +381,7 @@ test('9. a check-in is dialed once: answered is done, no answer is tried the nex
   assert.equal(p.status, 'pending'); assert.equal(p.due_at, '2026-11-04T16:00:00.000Z', 'tomorrow at 11 AM, the business\'s time');
   await withClock(T0 + 10 * 60e3, () => CI.checkinCron(w.env));
   assert.equal(dialed('+14785550161'), 1, 'not called again ten minutes later'); assert.equal(dialed('+14785550162'), 1);
+  await w.DB.prepare('UPDATE dial_log SET done = 1').run();
   await withClock(Date.parse('2026-11-04T16:05:00Z'), () => CI.checkinCron(w.env));
   assert.equal(dialed('+14785550162'), 2, 'the one who did not answer gets the second try the next day');
   assert.equal((await k(pat)).attempts, 2);
