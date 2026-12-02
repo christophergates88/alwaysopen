@@ -35,6 +35,16 @@ jobs:
             ./gitleaks git . --no-banner --redact --exit-code 1 --config .gitleaks.toml --log-opts="$before..HEAD"
           fi
       # The check browser is kept between runs, so most deploys don't download it again.
+      # Dec 2 2026: Cloudflare refused a version that made a random value while loading (fine in Node, refused by the
+      # Workers runtime). Starting it here in Cloudflare's own runtime catches that kind of fault before an upload.
+      - name: Start the worker in Cloudflare's own runtime
+        run: |
+          (timeout 150 npx -y wrangler@4 dev --local --port 8799 --ip 127.0.0.1 > /tmp/wdev.log 2>&1 &)
+          for i in $(seq 1 35); do sleep 4; grep -qE "Ready on|✘" /tmp/wdev.log && break; done
+          ok=1; grep -q "✘" /tmp/wdev.log && ok=0; grep -q "Ready on" /tmp/wdev.log || ok=0
+          pkill -f "wrangler.*dev" || true; pkill -f workerd || true
+          if [ "$ok" != 1 ]; then tail -30 /tmp/wdev.log; echo "::error::The worker does not start in Cloudflare's runtime (above)"; exit 1; fi
+          echo "Starts clean in Cloudflare's runtime."
       - name: Keep the check browser between runs
         uses: actions/cache@v4
         with:
