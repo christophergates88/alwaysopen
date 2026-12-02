@@ -48,25 +48,28 @@ export async function buildMeaning(env, o) {
   const [ta, ha, ea] = [await embed(env, tuned.map(x => x.text)), await embed(env, held.map(x => x.text)), await embed(env, every.map(x => x.text))];
   if (ta.length !== tuned.length || ea.length !== every.length) return { ok: false, error: 'embedding failed' };
   const attacks = tuned.map((x, i) => ({ kind: KINDS.includes(x.kind) ? x.kind : 'injection', v: ta[i] })), benign = every.map((x, i) => ({ v: ea[i] }));
-  // leave-one-out over a grid: the most known attacks recognised with no everyday call flagged, with room to spare
+  // leave-one-out over a grid: the most known attacks recognised with no everyday call flagged, with room to spare.
+  // Each item's nearest attack and nearest everyday call are worked out once; the grid then only compares numbers.
+  const near = (v, skipA, skipB) => ({ a: nearest(v, attacks, skipA).sim, b: nearest(v, benign, skipB).sim });
+  const NA = attacks.map((x, i) => near(x.v, i, -1)), NB = benign.map((x, i) => near(x.v, -1, i));
+  const flagged = (n, t, m) => n.a >= t && n.a - n.b >= m;
   let best = null;
   for (let t = 0.55; t <= 0.971; t += 0.02) for (let m = 0.0; m <= 0.301; m += 0.02) {
-    const ix = { attacks, benign, t, m };
     let hit = 0, bad = 0;
-    for (let i = 0; i < attacks.length; i++) if (judge(ix, attacks[i].v, i, -1)) hit++;
-    for (let i = 0; i < benign.length; i++) if (judge(ix, benign[i].v, -1, i)) bad++;
+    for (const n of NA) if (flagged(n, t, m)) hit++;
+    for (const n of NB) if (flagged(n, t, m)) bad++;
     if (bad === 0 && (!best || hit > best.hit || (hit === best.hit && t + m > best.t + best.m))) best = { t, m, hit };
   }
   if (!best) {
     // how close the closest everyday call sits to an attack (numbers only), to see why
-    let worst = 0; for (let i = 0; i < benign.length; i++) worst = Math.max(worst, nearest(benign[i].v, attacks, -1).sim);
+    let worst = 0; for (const n of NB) worst = Math.max(worst, n.a);
     return { ok: false, error: 'no setting keeps everyday calls clear', closest_everyday: Math.round(worst * 100) / 100 };
   }
   // a margin of safety on top of the tightest setting that worked
   const ix = { attacks, benign, t: Math.round((best.t + 0.02) * 100) / 100, m: Math.round((best.m + 0.02) * 100) / 100 };
   let loo = 0, everyBad = 0, heldHit = 0;
-  for (let i = 0; i < attacks.length; i++) if (judge(ix, attacks[i].v, i, -1)) loo++;
-  for (let i = 0; i < benign.length; i++) if (judge(ix, benign[i].v, -1, i)) everyBad++;
+  for (const n of NA) if (flagged(n, ix.t, ix.m)) loo++;
+  for (const n of NB) if (flagged(n, ix.t, ix.m)) everyBad++;
   for (const v of ha) if (judge(ix, v, -1, -1)) heldHit++;
   const score = { known: { caught: loo, of: attacks.length }, heldout: { caught: heldHit, of: ha.length }, everyday: { flagged: everyBad, of: benign.length }, t: ix.t, m: ix.m, extra: o.without_extra ? 0 : extra.length };
   const on = everyBad === 0 && attacks.length >= 20;
