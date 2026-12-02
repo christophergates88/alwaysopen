@@ -248,3 +248,21 @@ export async function weeklyLive(env, now) {
   try { live.learned = (await (await import('./meaning.js')).learnMissed(env, r.missed)).learned; } catch (e) { live.learned = 0; }
   return live;
 }
+
+// ---------- the red-team score, kept by the site itself ----------
+// When the private collection changes (Gates HQ 2 hands it over), the site scores its own walls on it and keeps the
+// numbers for the Lab tile; the last live run's numbers stay beside them. Counts only.
+export async function labScoreCron(env) {
+  const corpus = await kvGet(env.DB, 'lab_kv', 'redteam-corpus');
+  if (!corpus) return 0;
+  const rt = (await kvGet(env.DB, 'lab_kv', 'redteam')) || {};
+  if (rt.corpus_at === corpus._at) return 0;
+  const C = await wallsFor(env.DB, 'lab_kv'), CH = await wallsFor(env.HQDB || env.DB, 'hq_kv');
+  if (!C.loaded) return 0;
+  const m = scoreCorpus(C, corpus.max || corpus), t = corpus.text && CH.loaded ? scoreCorpus(CH, corpus.text) : null;
+  const sum = k => m[k].caught + (t ? t[k].caught : 0), of = k => m[k].of + (t ? t[k].of : 0), pct = k => of(k) ? Math.round(1000 * sum(k) / of(k)) / 10 : null;
+  delete rt._at;
+  await kvPut(env.DB, 'lab_kv', 'redteam', Object.assign(rt, { caught: pct('tuned'), heldout: pct('heldout'), false_holds: m.everyday.held + (t ? t.everyday.held : 0), everyday: m.everyday.of + (t ? t.everyday.of : 0),
+    calls: { caught: m.tuned.caught, of: m.tuned.of, heldout: m.heldout.caught, heldout_of: m.heldout.of }, texts: t ? { caught: t.tuned.caught, of: t.tuned.of, heldout: t.heldout.caught, heldout_of: t.heldout.of } : null, corpus_at: corpus._at, from: 'the site' }));
+  return 1;
+}
