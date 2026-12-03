@@ -17,7 +17,7 @@ async function setup(cfg) {
   await P.setProspectCfg(env, Object.assign({ mode: 'preview', towns: ['Eatonton, GA'], trades: ['plumber'], perRun: 8 }, cfg || {}));
   return env;
 }
-const hooks = (list, sites, grades) => ({ search: async () => list, readSite: async url => sites[url] || null, run: async (env, name) => { const p = list.find(x => sites[x.websiteUri] && sites[x.websiteUri].names.includes(name)); return audit(p.id, grades[p.id] || 'D'); } });
+const hooks = (list, sites, grades) => ({ search: async () => list, readSite: async url => sites[url] || null, run: async (env, name) => { const p = list.find(x => (sites[x.websiteUri] && sites[x.websiteUri].names.includes(name)) || x.displayName.text === name); return audit(p.id, grades[p.id] || 'D'); } });
 
 test('reading a site: the business’s own name and a real contact address, junk left out', () => {
   const html = '<html><head><title>Home | Oconee Plumbing Co - Eatonton, GA</title><meta property="og:site_name" content="Oconee Plumbing Co"></head><body><a href="mailto:Office@OconeePlumbing.com?subject=hi">Email</a> noreply@oconeeplumbing.com logo@2x.png x@sentry.io jim.oconee@gmail.com</body></html>';
@@ -36,7 +36,12 @@ test('finds, grades and drafts; skips the closed, the well-run, the unreadable a
   const rows = Object.fromEntries(((await env.DB.prepare('SELECT place_id, status, note, name, email, grade, fixes FROM prospects').all()).results).map(x => [x.place_id, x]));
   assert.deepEqual([rows.p1.status, rows.p1.email, rows.p1.grade], ['ready', 'office@a.example', 'D']);
   assert.equal(JSON.stringify(rows.p1).includes('400 days'), false, 'our words for the fixes only, none of Google’s numbers');
-  assert.deepEqual([rows.p2.note, rows.p3.note, rows.p4.note, rows.p5.note, rows.p6.note], ['not open', 'already in good shape', 'no website', 'address already known or stopped', 'website is not clearly theirs']);
+  assert.deepEqual([rows.p2.note, rows.p3.note], ['not open', 'already in good shape']);
+  // no website, a stopped address, a site that isn't clearly theirs: no email, but graded for the walk-in list,
+  // and Google's name for them is never written down
+  assert.deepEqual([rows.p4.status, rows.p4.note, rows.p4.name, rows.p4.email], ['visit', 'no website', '', '']);
+  assert.deepEqual([rows.p5.status, rows.p5.note, rows.p5.email], ['visit', 'no public email', '']);
+  assert.deepEqual([rows.p6.status, rows.p6.note, rows.p6.name], ['visit', 'website is not clearly theirs', '']);
   assert.equal(sent, 0, 'nothing is sent or fetched outside the hooks');
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM leads').first()).n, 0, 'a draft is not a lead');
   const again = await P.prospectCron(env, NOW + 600e3, hooks(list, sites, {}));
@@ -84,4 +89,28 @@ test('off means off, and the month’s lookup budget stops it', async () => {
   assert.deepEqual(await P.prospectCron(env, NOW, { search: async () => { throw new Error('should not search'); } }), { off: true });
   await P.setProspectCfg(env, { mode: 'preview', monthLookups: 0 });
   assert.deepEqual(await P.prospectCron(env, NOW, { search: async () => { throw new Error('should not search'); } }), { budget: 'used' });
+});
+
+test('the walk-in list: fresh names by place ID, what to say at the door, and a tap records the visit', async () => {
+  const env = await setup();
+  const list = [G('p1', 'Oconee Plumbing Co', 'https://a.example'), G('p4', 'No Site Plumbing', '')];
+  const sites = { 'https://a.example': { host: 'a.example', names: ['Oconee Plumbing Co'], emails: ['office@a.example'] } };
+  await P.prospectCron(env, NOW, hooks(list, sites, {}));
+  const asked = [];
+  const w = await P.walkList(env, NOW, 8, { details: async pid => { asked.push(pid); return { name: pid === 'p4' ? 'No Site Plumbing' : 'Oconee Plumbing Co', address: '1 Main St, Eatonton, GA', maps: 'https://maps.google.com/?cid=1' }; } });
+  assert.equal(w.list.length, 2); assert.deepEqual(asked.sort(), ['p1', 'p4']);
+  const x = w.list.find(v => v.name === 'No Site Plumbing');
+  assert.match(P.doorLine(x), /graded how No Site Plumbing looks to people searching Google, and you got a D\. The first thing I’d fix: no recent reviews\./);
+  const html = P.walkHtml(w, 'tok');
+  assert.match(html, /No Site Plumbing/); assert.match(html, /Directions/); assert.match(html, /data-o="interested"/);
+  assert.deepEqual(await P.markVisit(env, x.id, 'later', NOW), { ok: true, outcome: 'later' });
+  assert.equal((await P.walkList(env, NOW, 8, { details: async () => null })).list.length, 1, 'visited ones leave the list');
+  await P.walkSweep(env, NOW + 31 * 86400e3);
+  assert.equal((await P.walkList(env, NOW + 31 * 86400e3, 8, { details: async () => null })).list.length, 2, 'a "come back" returns after 30 days');
+  // the morning push: weekdays at 8, once
+  const pings = [];
+  const at8 = Date.parse('2026-12-03T13:10:00Z');
+  assert.equal(await P.walkMorning(env, at8, { ping: async (t, b, c) => pings.push([t, c]) }), 2);
+  assert.equal(await P.walkMorning(env, at8 + 600e3, { ping: async (t) => pings.push(t) }), 0);
+  assert.deepEqual(pings, [['Always Open: 2 businesses worth a visit', 'https://alwaysopenoffice.com/ops/walk']]);
 });
