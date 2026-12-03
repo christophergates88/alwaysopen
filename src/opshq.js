@@ -15,6 +15,7 @@
 //   POST /ops/hq/lead     { t, id, status, note }: where a request stands (new, talking, won, lost)
 //   (Posted, Done and the switches use the addresses they always had: /ops/post, /ops/done, /ops/outreach-switch, /ops/map.)
 // A reply shows in the client's app as "Always Open" and buzzes their iPhone on the next ten-minute run (app.js appCron).
+import { HQ_FONTS, HQ_NIGHT } from './hqlook.js';
 import { AUTO_BY, INTERNAL } from './checks.js';
 import { PROMISES } from './facts.js';
 import * as D from './hqdash.js';
@@ -438,7 +439,7 @@ export function hqHtml(s, tok) {
   const clientHead = ['Business', 'Plan', 'Billing', 'Max', ['Calls, 7 days', 'r'], ['Calls, 30', 'r'], ['Minutes, 30', 'r'], ['Texts, 30', 'r'], 'Waiting on them', 'Opened the app', 'Last wrote', 'Drifting?'];
   const infoRows = info.map(x => [esc(x.group || ''), '<b>' + esc(x.title) + '</b>', esc(x.detail)]);
   return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">' +
-    '<title>' + (total ? '(' + total + ') ' : '') + 'Always Open HQ</title><style>' + D.DASH_CSS + CSS + (s.driftCss || '') + '</style></head><body><main id="top">' +
+    '<title>' + (total ? '(' + total + ') ' : '') + 'Always Open HQ</title>' + HQ_FONTS + '<style>' + D.DASH_CSS + CSS + (s.driftCss || '') + HQ_NIGHT + '</style></head><body><main id="top">' +
     '<div class="top"><div class="r1"><h1>Always Open HQ</h1><span class="asof">' + esc(asOf) + ' ET · <a href="/ops/hq?t=' + esc(tok) + '">Check again</a></span></div>' +
     '<nav class="jump" aria-label="Parts of this page">' + chip('needs', 'Needs you', total) + chip('system', 'System', bad) + chip('money', 'Money') + chip('sales', 'Sales') + chip('calls', 'Calls') + chip('clients', 'Clients') + chip('texts', 'Texts') + chip('work', 'Work') + chip('look', 'Controls') + '</nav></div>' +
     easyButton(s, tok) +
