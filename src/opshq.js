@@ -442,6 +442,7 @@ export function hqHtml(s, tok) {
     '<div class="top"><div class="r1"><h1>Always Open HQ</h1><span class="asof">' + esc(asOf) + ' ET · <a href="/ops/hq?t=' + esc(tok) + '">Check again</a></span></div>' +
     '<nav class="jump" aria-label="Parts of this page">' + chip('needs', 'Needs you', total) + chip('system', 'System', bad) + chip('money', 'Money') + chip('sales', 'Sales') + chip('calls', 'Calls') + chip('clients', 'Clients') + chip('texts', 'Texts') + chip('work', 'Work') + chip('look', 'Controls') + '</nav></div>' +
     easyButton(s, tok) +
+    '<p style="margin:10px 0 0;text-align:center"><a href="/ops/walk?t=' + esc(tok) + '" style="color:#FF8C82;font-weight:700">Walk-in list: businesses worth a visit today \u203a</a></p>' +
     tiles(s, d, T, total, open) +
     // ---- what needs him: the buttons live here
     '<h2 id="needs">Needs you</h2>' +

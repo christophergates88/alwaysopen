@@ -242,6 +242,7 @@ export async function handleOpsBoard(req, env, url) {
   // The page: /ops and /ops/hq are both Always Open HQ (opshq.js), the one page with everything that needs him on it.
   if (path === '/ops' || path === '/ops/hq' || path === '/ops/hq/reply' || path === '/ops/hq/lead' || path === '/ops/hq/post' || path === '/ops/hq/client') return (await import('./opshq.js')).handleHq(req, env, url, { allowed, boardToken, boardCookie });
   // The Easy Button (easy.js): the same things, one at a time, with the work already done.
+  if (path === '/ops/walk' || path === '/ops/walk/done') return (await import('./prospect.js')).handleWalk(req, env, url, { allowed, boardToken, boardCookie });
   if (path === '/ops/easy' || path === '/ops/easy/draft') return (await import('./easy.js')).handleEasy(req, env, url, { allowed, boardToken, boardCookie });
   if (path === '/ops/done') {
     let b = {}; try { b = await req.json(); } catch (e) { /* bad body */ }

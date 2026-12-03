@@ -17,7 +17,7 @@ import { nameMatch } from './mail.js';
 import { validEmail, emailKey, suppressed, stopLink, ensureLeadMail } from './leadmail.js';
 
 const SITE = 'https://alwaysopenoffice.com', MAX = '(706) 460-2226', DAY = 86400e3;
-const DEFAULTS = { mode: 'off', daily: 20, perRun: 3, monthLookups: 900, preview: 5,
+const DEFAULTS = { mode: 'off', daily: 20, perRun: 3, monthLookups: 900, preview: 5, walk: 40,
   towns: ['Eatonton, GA', 'Milledgeville, GA', 'Madison, GA', 'Greensboro, GA', 'Gray, GA', 'Monticello, GA', 'Covington, GA', 'Macon, GA', 'Athens, GA', 'Conyers, GA', 'Warner Robins, GA', 'Dublin, GA'],
   trades: ['plumber', 'HVAC contractor', 'electrician', 'auto repair shop', 'roofing contractor', 'landscaper', 'pest control', 'garage door repair', 'tree service', 'towing service', 'appliance repair', 'insurance agency'] };
 const one = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
@@ -104,24 +104,22 @@ async function consider(env, p, town, trade, now, h) {
   const skip = async (note, more) => { await save(env, pid, Object.assign({ town, trade, note }, more || {}), now); return 'skipped: ' + note; };
   if (!pid) return 'skipped: no id';
   if (p.businessStatus && p.businessStatus !== 'OPERATIONAL') return skip('not open');
-  if (!p.websiteUri) return skip('no website');
   const dup = await known(env, pid, '');
   if (dup) return skip(dup);
-  const site = await (h.readSite || readSite)(p.websiteUri, h);
-  if (!site) return skip('website did not load');
-  // the name comes from their own site, and has to be the business Google listed
-  const name = site.names.find(n => nameMatch(n, gname, town) || nameMatch(gname, n, town));
-  if (!name) return skip('website is not clearly theirs');
+  // Their own site gives the name and a contact address. A business with no site, or none we can read, is still graded
+  // for the walk-in list: its name is looked up fresh from Google whenever the list is shown, never written down.
+  const site = p.websiteUri ? await (h.readSite || readSite)(p.websiteUri, h) : null;
+  const name = site ? (site.names.find(n => nameMatch(n, gname, town) || nameMatch(gname, n, town)) || '') : '';
   let email = '';
-  for (const e of site.emails.slice(0, 4)) { if (!(await known(env, '', e))) { email = e; break; } }
-  if (!email) return skip(site.emails.length ? 'address already known or stopped' : 'no public email', { name });
+  if (name) for (const e of site.emails.slice(0, 4)) { if (!(await known(env, '', e))) { email = e; break; } }
   let a;
-  try { a = await (h.run || runAudit)(env, name, town); await spend(env, now, 2); } catch (e) { return 'failed: audit'; }   // not saved: tried again another day
+  try { a = await (h.run || runAudit)(env, name || gname, town); await spend(env, now, 2); } catch (e) { return 'failed: audit'; }   // not saved: tried again another day
   if (!a || !a.found || String(a.business.id || '') !== pid) return skip('audit matched another business', { name });
   if (/^[AB]$/.test(a.grade)) return skip('already in good shape', { name, grade: a.grade, score: a.score });
   const fixes = (a.findings || []).slice(0, 3).map(f => ({ title: f.title, fix: f.fix }));
-  await save(env, pid, { name, town, trade, email, grade: a.grade, score: a.score, fixes: JSON.stringify(fixes), status: 'ready', note: '' }, now);
-  return 'ready';
+  const why = !p.websiteUri ? 'no website' : !site ? 'website did not load' : !name ? 'website is not clearly theirs' : !email ? 'no public email' : '';
+  await save(env, pid, { name, town, trade, email, grade: a.grade, score: a.score, fixes: JSON.stringify(fixes), status: email ? 'ready' : 'visit', note: why }, now);
+  return email ? 'ready' : 'visit';
 }
 
 // Every 10 minutes. h: {search, readSite, run, fetch} for tests.
@@ -131,7 +129,9 @@ export async function prospectCron(env, now, h) {
   const cfg = await prospectCfg(env);
   if (cfg.mode === 'off' || !env.PLACES_KEY && !h.search) return { off: true };
   const waiting = (await env.DB.prepare("SELECT COUNT(*) AS n FROM prospects WHERE status = 'ready'").first()).n;
-  if (waiting >= (cfg.mode === 'preview' ? cfg.preview : cfg.daily * 2)) return { enough: waiting };
+  const toVisit = (await env.DB.prepare("SELECT COUNT(*) AS n FROM prospects WHERE status IN ('ready', 'visit')").first()).n;
+  if (toVisit >= cfg.walk && waiting >= (cfg.mode === 'preview' ? cfg.preview : cfg.daily * 2)) return { enough: toVisit };
+  if (toVisit >= cfg.walk * 3) return { enough: toVisit };
   if ((+(await meta(env, monthKey(now))) || 0) >= cfg.monthLookups) return { budget: 'used' };
   const pairs = cfg.towns.length * cfg.trades.length;
   let cur = (+(await meta(env, 'prospect-cursor')) || 0) % pairs;
@@ -143,7 +143,7 @@ export async function prospectCron(env, now, h) {
     const ids = list.map(p => String(p.id || '')).filter(Boolean);
     const seen = new Set(ids.length ? ((await env.DB.prepare('SELECT place_id FROM prospects WHERE place_id IN (' + ids.map((x, i) => '?' + (i + 1)).join(',') + ')').bind(...ids).all()).results || []).map(r => r.place_id) : []);
     const fresh = list.filter(p => p.id && !seen.has(String(p.id)));
-    for (const p of fresh.slice(0, cfg.perRun - out.looked)) { const r = await consider(env, p, town, trade, now, h); out.looked++; if (r === 'ready') out.ready++; else out.skipped++; }
+    for (const p of fresh.slice(0, cfg.perRun - out.looked)) { const r = await consider(env, p, town, trade, now, h); out.looked++; if (r === 'ready') out.ready++; else if (r === 'visit') out.visit = (out.visit || 0) + 1; else out.skipped++; }
     if (fresh.length <= cfg.perRun) { cur = (cur + 1) % pairs; await setMeta(env, 'prospect-cursor', cur); }   // this town and trade is used up: on to the next
     else break;
   }
@@ -211,4 +211,86 @@ export async function prospectStatus(env, now) {
   const why = ((await env.DB.prepare("SELECT note, COUNT(*) AS n FROM prospects WHERE status = 'skipped' GROUP BY note ORDER BY n DESC LIMIT 8").all()).results) || [];
   const drafts = (((await env.DB.prepare("SELECT * FROM prospects WHERE status = 'ready' ORDER BY id LIMIT 10").all()).results) || []).map(r => { const m = prospectMail(r, SITE + '/your-audit/(their link)', SITE + '/lead/stop?(their link)', env); return { to: r.email, town: r.town, trade: r.trade, grade: r.grade, subject: m.subject, text: m.text }; });
   return { mode: cfg.mode, daily: cfg.daily, counts: Object.fromEntries(by.map(r => [r.status, r.n])), skipped_why: why, lookups_this_month: +(await meta(env, monthKey(now))) || 0, lookups_cap: cfg.monthLookups, drafts };
+}
+
+// ---------- the walk-in list (Dec 2 2026: "only free, no money involved") ----------
+// The businesses worth a visit, worst grade first, nearest town first in his list of towns. Names, addresses and map
+// links are looked up fresh from Google by place ID each time (Place Details, inside its own free monthly allowance,
+// counted in mail_meta) and never stored. h.details for tests.
+async function details(env, pid, h) {
+  if (h && h.details) return h.details(pid);
+  const r = await fetch('https://places.googleapis.com/v1/places/' + encodeURIComponent(pid), { headers: { 'X-Goog-Api-Key': env.PLACES_KEY, 'X-Goog-FieldMask': 'displayName,formattedAddress,googleMapsUri' } });
+  if (!r.ok) return null;
+  const j = await r.json();
+  return { name: one(j.displayName && j.displayName.text), address: one(j.formattedAddress), maps: one(j.googleMapsUri) };
+}
+export async function walkList(env, now, n, h) {
+  now = now || Date.now();
+  await ensureProspects(env);
+  const cfg = await prospectCfg(env), k = 'prospect-details:' + iso(now).slice(0, 7);
+  const rows = ((await env.DB.prepare("SELECT * FROM prospects WHERE status IN ('ready', 'visit') ORDER BY score, id LIMIT 200").all()).results) || [];
+  const rank = t => { const i = cfg.towns.indexOf(t); return i < 0 ? 99 : i; };
+  rows.sort((a, b) => rank(a.town) - rank(b.town) || (a.score || 0) - (b.score || 0));
+  const out = [];
+  let used = +(await meta(env, k)) || 0;
+  for (const r of rows.slice(0, n || 8)) {
+    let d = null;
+    if (used < 4000) { try { d = await details(env, r.place_id, h); used++; } catch (e) { d = null; } }
+    let fixes = []; try { fixes = JSON.parse(r.fixes || '[]'); } catch (e) { fixes = []; }
+    out.push({ id: r.id, name: (d && d.name) || r.name || 'A ' + r.trade + ' in ' + r.town, address: (d && d.address) || r.town, maps: (d && d.maps) || '', town: r.town, trade: r.trade, grade: r.grade, fixes, email: r.email, why: r.note });
+  }
+  await setMeta(env, k, used);
+  const left = rows.length;
+  return { list: out, left };
+}
+// After a visit. outcome: 'interested' | 'no' | 'later' | 'gone' (closed or not a fit). 'later' comes back in 30 days.
+export async function markVisit(env, id, outcome, now) {
+  now = now || Date.now();
+  const o = ['interested', 'no', 'later', 'gone'].includes(outcome) ? outcome : 'no';
+  const r = await env.DB.prepare("UPDATE prospects SET status = 'visited', note = ?1, sent_at = ?2 WHERE id = ?3 AND status IN ('ready', 'visit')").bind(o, iso(now), +id).run();
+  return { ok: !!(r.meta && r.meta.changes), outcome: o };
+}
+// "Later" visits come back after 30 days (the cron).
+export async function walkSweep(env, now) {
+  now = now || Date.now();
+  await env.DB.prepare("UPDATE prospects SET status = 'visit', note = 'asked to come back later' WHERE status = 'visited' AND note = 'later' AND sent_at < ?1").bind(iso(now - 30 * DAY)).run().catch(() => {});
+}
+// What to say at the door: pure, from our own words.
+export function doorLine(x) {
+  const f = (x.fixes || [])[0];
+  return 'Hi, I\u2019m Chris, I live here in Eatonton. I run Always Open. We graded how ' + (x.name || 'your business') + ' looks to people searching Google, and you got a ' + x.grade + '.' + (f ? ' The first thing I\u2019d fix: ' + f.title.toLowerCase() + '.' : '') + ' Can I show you the audit? It\u2019s free.';
+}
+const PAGE_CSS = 'body{margin:0;background:#0A0D13;color:#E8ECF4;font:17px/1.45 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;padding:18px 14px 60px;max-width:560px;margin:auto}h1{font-size:1.5rem;margin:0 0 4px}.sub{color:#8A93A6;margin:0 0 18px}.c{border:1px solid #232A38;border-radius:16px;padding:16px;margin:0 0 14px;background:#10141D}.g{float:right;font:800 30px/1 system-ui;width:52px;height:52px;border-radius:50%;display:grid;place-items:center;border:2px solid #FF6A5E;color:#FF6A5E;box-shadow:0 0 12px rgba(255,106,94,.5)}.g.C{border-color:#FF8A5E;color:#FF8A5E}.n{font-weight:700;font-size:1.15rem;margin:0 60px 2px 0}.a{color:#8A93A6;margin:0 60px 10px 0}.f{margin:0 0 4px}.say{background:#0A0D13;border-radius:10px;padding:10px 12px;margin:10px 0;color:#C9D1E0;font-size:.95rem}.b{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.b a,.b button{flex:1 1 30%;min-height:46px;border-radius:10px;border:1px solid #2A3345;background:#161C28;color:#E8ECF4;font:600 15px system-ui;text-decoration:none;display:grid;place-items:center;padding:0 8px}.b .go{background:#FF6A5E;color:#1A0605;border:0}.b .yes{background:#5CC9A4;color:#04140E;border:0}.nil{color:#8A93A6;text-align:center;padding:40px 0}';
+export function walkHtml(w, tok) {
+  const cards = w.list.map(x => '<div class="c" id="p' + x.id + '"><div class="g ' + esc(x.grade) + '">' + esc(x.grade) + '</div><p class="n">' + esc(x.name) + '</p><p class="a">' + esc(x.address) + ' \u00b7 ' + esc(x.trade) + '</p>' +
+    (x.fixes || []).map((f, i) => '<p class="f">' + (i + 1) + '. ' + esc(f.title) + '</p>').join('') +
+    '<p class="say"><b>Say:</b> ' + esc(doorLine(x)) + '</p><div class="b">' + (x.maps ? '<a class="go" href="' + esc(x.maps) + '">Directions</a>' : '') +
+    '<button class="yes" data-id="' + x.id + '" data-o="interested">Interested</button><button data-id="' + x.id + '" data-o="later">Come back</button><button data-id="' + x.id + '" data-o="no">Not interested</button><button data-id="' + x.id + '" data-o="gone">Closed / not a fit</button></div></div>').join('');
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Walk-in list</title><style>' + PAGE_CSS + '</style></head><body><h1>Walk-in list</h1><p class="sub">' +
+    (w.list.length ? 'Worst grades first, closest towns first. ' + w.left + ' graded and waiting. Tap what happened after each visit.' : '') + '</p>' + (cards || '<p class="nil">Nothing to visit yet. The Prospector is still grading businesses; check back in an hour.</p>') +
+    '<script>document.addEventListener("click",function(e){var b=e.target.closest("button[data-id]");if(!b)return;b.disabled=true;fetch("/ops/walk/done",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({t:' + JSON.stringify(String(tok || '')) + ',id:b.dataset.id,outcome:b.dataset.o})}).then(function(r){return r.json()}).then(function(j){if(j&&j.ok){var c=document.getElementById("p"+b.dataset.id);c.style.opacity=.35;c.querySelector(".b").innerHTML="<span style=\"color:#5CC9A4\">Saved: "+j.outcome+"</span>"}else b.disabled=false}).catch(function(){b.disabled=false})});</script></body></html>';
+}
+export async function handleWalk(req, env, url, h) {
+  if (url.pathname === '/ops/walk/done') {
+    let b = {}; try { b = await req.json(); } catch (e) { b = {}; }
+    if (req.method !== 'POST' || !(await h.allowed(req, env, url, String(b.t || '')))) return new Response('{"ok":false}', { status: 403, headers: { 'content-type': 'application/json' } });
+    return new Response(JSON.stringify(await markVisit(env, b.id, b.outcome)), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+  }
+  if (!(await h.allowed(req, env, url))) return new Response('Not found', { status: 404 });
+  return new Response(walkHtml(await walkList(env, Date.now(), 8, h), await h.boardToken(env)), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex', 'referrer-policy': 'no-referrer', 'set-cookie': await h.boardCookie(env) } });
+}
+// Weekdays at 8 AM Eastern, once: how many are waiting, and the link. h.ping(title, body, click).
+export async function walkMorning(env, now, h) {
+  now = now || Date.now();
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(now)).map(x => [x.type, x.value]));
+  const day = p.year + '-' + p.month + '-' + p.day;
+  if (/Sat|Sun/.test(p.weekday) || +p.hour !== 8 || (await meta(env, 'walk-morning')) === day) return 0;
+  await ensureProspects(env);
+  const cfg = await prospectCfg(env);
+  if (cfg.mode === 'off') return 0;
+  const n = (await env.DB.prepare("SELECT COUNT(*) AS n FROM prospects WHERE status IN ('ready', 'visit')").first()).n;
+  await setMeta(env, 'walk-morning', day);
+  if (!n || !h || !h.ping) return 0;
+  await h.ping('Always Open: ' + n + ' businesses worth a visit', 'Graded C, D or F, with what to say at the door. Tap for today\u2019s list.', SITE + '/ops/walk');
+  return n;
 }
