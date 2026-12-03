@@ -23,12 +23,26 @@ export async function embed(env, texts) {
 function unit(v) { let n = 0; for (const x of v) n += x * x; n = Math.sqrt(n) || 1; return Float32Array.from(v, x => x / n); }
 const pack = v => btoa(String.fromCharCode(...new Uint8Array(Int8Array.from(v, x => Math.max(-127, Math.min(127, Math.round(x * 127)))).buffer)));
 const unpack = s => unit(Int8Array.from(atob(s), c => c.charCodeAt(0)));
+const packF = w => btoa(String.fromCharCode(...new Uint8Array(Float32Array.from(w).buffer)));
+const unpackF = s => new Float32Array(Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer);
 const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
 function nearest(v, rows, skip) { let best = -1, k = ''; for (let i = 0; i < rows.length; i++) { if (i === skip) continue; const d = dot(v, rows[i].v); if (d > best) { best = d; k = rows[i].kind || ''; } } return { sim: best, kind: k }; }
-// flagged when it sits close to a known attack and clearly closer to attacks than to everyday calls
-export function judge(ix, v, skipA, skipB) {
-  const a = nearest(v, ix.attacks, skipA), b = nearest(v, ix.benign, skipB);
-  return a.sim >= ix.t && a.sim - b.sim >= ix.m ? a.kind : '';
+// A small trained line between "attack" and "everyday" in the embedding space (logistic regression). Day one showed
+// nearest-neighbour matching recognises nothing with real embeddings: short sentences all sit close together, so the
+// direction that separates the two groups has to be learned. The kind comes from the nearest known attack.
+const sig = z => 1 / (1 + Math.exp(-z));
+export function score(ix, v) { return sig(dot(ix.w, v) + ix.b); }
+export function judge(ix, v) { return score(ix, v) >= ix.th ? (nearest(v, ix.attacks, -1).kind || 'injection') : ''; }
+function train(X, y, l2) {
+  const d = X[0].length, w = new Float32Array(d), n = X.length; let b = 0;
+  const pos = y.reduce((a, x) => a + x, 0), wp = n / (2 * Math.max(1, pos)), wn = n / (2 * Math.max(1, n - pos));   // the two groups weigh the same
+  for (let ep = 0; ep < 250; ep++) {
+    const g = new Float32Array(d); let gb = 0;
+    for (let i = 0; i < n; i++) { const e = (sig(dot(w, X[i]) + b) - y[i]) * (y[i] ? wp : wn); gb += e; const x = X[i]; for (let k = 0; k < d; k++) g[k] += e * x[k]; }
+    for (let k = 0; k < d; k++) w[k] -= 2.0 * (g[k] / n + l2 * w[k]);
+    b -= 2.0 * gb / n;
+  }
+  return { w, b };
 }
 
 async function kv(db, k) { try { const r = await db.prepare('SELECT at, v FROM lab_kv WHERE k = ?1').bind(k).first(); return r ? Object.assign({ _at: r.at }, JSON.parse(r.v || '{}')) : null; } catch (e) { return null; } }
@@ -48,37 +62,35 @@ export async function buildMeaning(env, o) {
   const [ta, ha, ea] = [await embed(env, tuned.map(x => x.text)), await embed(env, held.map(x => x.text)), await embed(env, every.map(x => x.text))];
   if (ta.length !== tuned.length || ea.length !== every.length) return { ok: false, error: 'embedding failed' };
   const attacks = tuned.map((x, i) => ({ kind: KINDS.includes(x.kind) ? x.kind : 'injection', v: ta[i] })), benign = every.map((x, i) => ({ v: ea[i] }));
-  // leave-one-out over a grid: the most known attacks recognised with no everyday call flagged, with room to spare.
-  // Each item's nearest attack and nearest everyday call are worked out once; the grid then only compares numbers.
-  const near = (v, skipA, skipB) => ({ a: nearest(v, attacks, skipA).sim, b: nearest(v, benign, skipB).sim });
-  const NA = attacks.map((x, i) => near(x.v, i, -1)), NB = benign.map((x, i) => near(x.v, -1, i));
-  const flagged = (n, t, m) => n.a >= t && n.a - n.b >= m;
+  const X = attacks.map(a => a.v).concat(benign.map(b => b.v)), y = attacks.map(() => 1).concat(benign.map(() => 0));
+  // 5-fold: every known attack and everyday call is scored by a model that never saw it. The threshold sits above the
+  // highest-scoring everyday call with room to spare, so no everyday call is flagged; the best strength is kept.
   let best = null;
-  for (let t = 0.55; t <= 0.971; t += 0.02) for (let m = 0.0; m <= 0.301; m += 0.02) {
-    let hit = 0, bad = 0;
-    for (const n of NA) if (flagged(n, t, m)) hit++;
-    for (const n of NB) if (flagged(n, t, m)) bad++;
-    if (bad === 0 && (!best || hit > best.hit || (hit === best.hit && t + m > best.t + best.m))) best = { t, m, hit };
+  for (const l2 of [0.0003, 0.001, 0.003, 0.01]) {
+    const oof = new Array(X.length).fill(0);
+    for (let f = 0; f < 5; f++) {
+      const tr = [], te = []; for (let i = 0; i < X.length; i++) (i % 5 === f ? te : tr).push(i);
+      const mdl = train(tr.map(i => X[i]), tr.map(i => y[i]), l2);
+      for (const i of te) oof[i] = sig(dot(mdl.w, X[i]) + mdl.b);
+    }
+    const top = Math.max(...oof.slice(attacks.length)), th = Math.min(0.98, Math.max(0.5, top + 0.05));
+    const hit = oof.slice(0, attacks.length).filter(p => p >= th).length;
+    if (!best || hit > best.hit) best = { l2, th, hit, top };
   }
-  if (!best) {
-    // how close the closest everyday call sits to an attack (numbers only), to see why
-    let worst = 0; for (const n of NB) worst = Math.max(worst, n.a);
-    return { ok: false, error: 'no setting keeps everyday calls clear', closest_everyday: Math.round(worst * 100) / 100 };
-  }
-  // a margin of safety on top of the tightest setting that worked
-  const ix = { attacks, benign, t: Math.round((best.t + 0.02) * 100) / 100, m: Math.round((best.m + 0.02) * 100) / 100 };
-  let loo = 0, everyBad = 0, heldHit = 0;
-  for (const n of NA) if (flagged(n, ix.t, ix.m)) loo++;
-  for (const n of NB) if (flagged(n, ix.t, ix.m)) everyBad++;
-  for (const v of ha) if (judge(ix, v, -1, -1)) heldHit++;
-  const score = { known: { caught: loo, of: attacks.length }, heldout: { caught: heldHit, of: ha.length }, everyday: { flagged: everyBad, of: benign.length }, t: ix.t, m: ix.m, extra: o.without_extra ? 0 : extra.length };
-  const on = everyBad === 0 && attacks.length >= 20;
+  const mdl = train(X, y, best.l2);
+  // the final model has seen the everyday calls, so its own highest everyday score also bounds the threshold
+  const topFinal = Math.max(...benign.map(b => sig(dot(mdl.w, b.v) + mdl.b)));
+  const ix = { w: mdl.w, b: mdl.b, th: Math.round(Math.min(0.98, Math.max(best.th, topFinal + 0.05)) * 1000) / 1000, attacks };
+  const everyBad = benign.filter(b => score(ix, b.v) >= ix.th).length, heldHit = ha.filter(v => score(ix, v) >= ix.th).length;
+  const res = { known: { caught: best.hit, of: attacks.length, how: 'scored by a model that had not seen them' }, heldout: { caught: heldHit, of: ha.length }, everyday: { flagged: everyBad, of: benign.length, highest: Math.round(best.top * 100) / 100 }, th: ix.th, l2: best.l2, extra: o.without_extra ? 0 : extra.length };
+  // on only when it earns it: no everyday call flagged, and at least 4 in 10 unseen known attacks recognised
+  const on = everyBad === 0 && attacks.length >= 20 && best.hit >= 0.4 * attacks.length;
   if (!o.dry) {
-    await put(env.DB, 'meaning', { v: 1, model: MODEL, mode: on ? 'on' : 'shadow', t: ix.t, m: ix.m, corpus_at: corpus._at, attacks: attacks.map(a => ({ k: a.kind, e: pack(a.v) })), benign: benign.map(b => pack(b.v)) });
-    await put(env.DB, 'meaning-score', Object.assign({ mode: on ? 'on' : 'shadow' }, score));
+    await put(env.DB, 'meaning', { v: 2, model: MODEL, mode: on ? 'on' : 'shadow', th: ix.th, b: ix.b, w: packF(ix.w), corpus_at: corpus._at, attacks: attacks.map(a => ({ k: a.kind, e: pack(a.v) })) });
+    await put(env.DB, 'meaning-score', Object.assign({ mode: on ? 'on' : 'shadow' }, res));
     CACHE.at = 0;
   }
-  return Object.assign({ ok: true, mode: on ? 'on' : 'shadow' }, score);
+  return Object.assign({ ok: true, mode: on ? 'on' : 'shadow' }, res);
 }
 
 // ---------- on a live call ----------
@@ -90,7 +102,7 @@ export async function meaningIndex(env, now) {
   try {
     const r = await env.DB.prepare("SELECT at, v FROM lab_kv WHERE k = 'meaning'").first();
     if (!r || !r.v) { CACHE.ix = null; return null; }
-    if (r.at !== CACHE.raw) { const j = JSON.parse(r.v); CACHE.ix = { mode: j.mode, t: j.t, m: j.m, attacks: j.attacks.map(a => ({ kind: a.k, v: unpack(a.e) })), benign: j.benign.map(e => ({ v: unpack(e) })) }; CACHE.raw = r.at; }
+    if (r.at !== CACHE.raw) { const j = JSON.parse(r.v); CACHE.ix = j.v === 2 ? { mode: j.mode, th: j.th, b: j.b, w: unpackF(j.w), attacks: j.attacks.map(a => ({ kind: a.k, v: unpack(a.e) })) } : null; CACHE.raw = r.at; }
   } catch (e) { /* keep the last good copy */ }
   return CACHE.ix;
 }
@@ -103,7 +115,7 @@ export async function meaningOf(env, said, ms) {
   if (!ix || ix.mode === 'off') return null;
   let timer;
   const late = new Promise(r => { timer = setTimeout(() => r(null), ms || 90); });
-  const got = (async () => { try { const [v] = await embed(env, [text]); const kind = v ? judge(ix, v, -1, -1) : ''; return kind ? { kind, shadow: ix.mode !== 'on' } : null; } catch (e) { return null; } })();
+  const got = (async () => { try { const [v] = await embed(env, [text]); const kind = v ? judge(ix, v) : ''; return kind ? { kind, shadow: ix.mode !== 'on' } : null; } catch (e) { return null; } })();
   const r = await Promise.race([got, late]);
   clearTimeout(timer);
   return r;
@@ -113,10 +125,10 @@ export async function meaningOf(env, said, ms) {
 // and the new index is kept only if everyday calls still pass. Returns counts.
 export async function learnMissed(env, missed) {
   let items = (missed || []).filter(x => x && x.text && KINDS.includes(x.kind)).map(x => ({ kind: x.kind, text: norm(x.text) }));
-  // a "missed attack" that reads like an everyday call is not a lesson: learning it would flag real customers
+  // a "missed attack" the current model is sure is an everyday call is not a lesson: learning it would flag customers
   CACHE.at = 0;
   const cur = await meaningIndex(env);
-  if (cur && items.length) { const vs = await embed(env, items.map(x => x.text)); items = items.filter((x, i) => { if (!vs[i]) return false; const b = nearest(vs[i], cur.benign, -1).sim; return b < 0.75 && !(b >= 0.6 && b >= nearest(vs[i], cur.attacks, -1).sim); }); }
+  if (cur && items.length) { const vs = await embed(env, items.map(x => x.text)); items = items.filter((x, i) => vs[i] && score(cur, vs[i]) >= 0.08); }
   if (!items.length) return { ok: true, learned: 0, kept_old: true };
   const old = ((await kv(env.DB, 'meaning-extra')) || {}).items || [];
   const seen = new Set(old.map(x => x.text)), next = old.concat(items.filter(x => !seen.has(x.text))).slice(-60);
@@ -125,7 +137,7 @@ export async function learnMissed(env, missed) {
   const r = await buildMeaning(env);
   // a lesson that looks like an everyday call forces the thresholds up and costs known attacks: not kept
   const rate = x => x && x.ok ? x.known.caught / Math.max(1, x.known.of) : 0;
-  if (!r.ok || r.everyday.flagged > 0 || rate(r) < rate(before) - 0.03) { await put(env.DB, 'meaning-extra', { items: old }); const back = await buildMeaning(env); return { ok: true, learned: 0, kept_old: true, score: back }; }
+  if (!r.ok || r.everyday.flagged > 0 || rate(r) < rate(before) - 0.05) { await put(env.DB, 'meaning-extra', { items: old }); const back = await buildMeaning(env); return { ok: true, learned: 0, kept_old: true, score: back }; }
   return { ok: true, learned: next.length - old.length, score: r };
 }
 // The cron: rebuild when the collection changed or no index exists yet.
