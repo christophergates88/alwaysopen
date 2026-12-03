@@ -87,13 +87,22 @@ test('people he knows are greeted by name; a business he called gets "thanks for
   assert.match(await (await call(e, PLUMBER, 'CA' + '3'.repeat(32))).text(), /Thanks for calling back\./);
 });
 
-test('loops and his own calls: the line calling itself is turned away; his cell gets a short note', async () => {
+test('the line calling itself is turned away; his own cell is a test call that never rings him back', async () => {
   reset(); const e = env();
   assert.match(await (await call(e, LINE)).text(), /<Reject reason="busy"\/>/);
-  const me = await (await call(e, ME)).text();
-  assert.match(me, /<Hangup\/>/); assert.doesNotMatch(me, /ConversationRelay|<Dial/);
   await A.ensureCallsIn(e);
   assert.equal((await e.DB.prepare('SELECT COUNT(*) AS n FROM hq_calls_in').first()).n, 0);
+  const me = await (await call(e, ME)).text();
+  assert.match(me, /welcomeGreeting="Hi, you’ve reached Christopher Gates’s automated assistant\./, 'he hears what a stranger hears');
+  const { R } = await room(e, ME);
+  await past(R);
+  claude = ['Let me try to get him for you. One moment.[HANDOFF: test]'];
+  await heard(R, 'This is urgent, get him.');
+  assert.ok(!(await R.room.load()).patchAt, 'a test never rings him');
+  assert.match(said(R), /not able to reach him right now/);
+  claude = [JSON.stringify({ result: 'message', summary: 'Said it was urgent.', callback: true, urgent: true, best: '' })];
+  await R.room.finalize('closed');
+  assert.equal(pushes.length, 1); assert.equal(pushes[0].title, 'Test call: what Max took down');
 });
 
 test('his ring list is put straight through: his cell rings from the Gates HQ line, the whisper says who, 1 joins them', async () => {

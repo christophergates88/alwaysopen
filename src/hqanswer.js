@@ -91,10 +91,11 @@ export async function inboundCall(env, f) {
   const L = await hqLine(env), me = await myCell(env);
   // Max's own call to his cell, forwarded back by his carrier because he didn't answer: turned away, so that dial ends.
   if (L && ph10(from) && ph10(from) === ph10(L.number)) return twiml('<Reject reason="busy"/>');
-  if (me && ph10(from) === ph10(me)) return twiml(say('This is your Gates HQ line. Calls forwarded here are answered for you.') + '<Hangup/>');
   if (!SID_RE.test(sid)) return twiml('<Hangup/>');
   await ensureCallsIn(env);
-  const w = E164.test(from) ? await whoIs(env, from) : { kind: 'unknown', name: '', relation: '', ring: false };
+  // His own cell calling: a test. He hears what a caller he doesn't know hears; it never rings him back; the write-up comes.
+  const test = !!me && ph10(from) === ph10(me);
+  const w = test ? { kind: 'test', name: '', relation: '', ring: false } : E164.test(from) ? await whoIs(env, from) : { kind: 'unknown', name: '', relation: '', ring: false };
   const now = new Date().toISOString();
   await env.DB.prepare("INSERT OR IGNORE INTO hq_calls_in (at, sid, from_num, name, relation, who, ring, fwd, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'talking')")
     .bind(now, sid, E164.test(from) ? from : '', w.name, w.relation, w.kind, w.ring ? 1 : 0, String(f.get('ForwardedFrom') || f.get('CalledVia') || '').slice(0, 20)).run();
@@ -210,7 +211,7 @@ export async function setupIn(env, id, sid, now) {
   await ensureCallsIn(env);
   const row = id ? await env.DB.prepare('SELECT * FROM hq_calls_in WHERE id = ?1').bind(id).first() : null;
   if (!row || row.sid !== sid) return null;
-  const set = await answerSettings(env), w = { kind: row.who || 'unknown', name: row.name || '', relation: row.relation || '', ring: !!row.ring };
+  const set = await answerSettings(env), test = row.who === 'test', w = { kind: test ? 'unknown' : row.who || 'unknown', name: row.name || '', relation: row.relation || '', ring: !!row.ring };
   let callbackAbout = '';
   if (w.kind === 'callback') { try { callbackAbout = ((await whoIs(env, row.from_num)) || {}).about || ''; } catch (e) { /* not needed */ } }
   const notice = greetFor(w);
@@ -218,7 +219,7 @@ export async function setupIn(env, id, sid, now) {
   const s = { mode: 'in', id: row.id, sid, started: now, msgs: [{ r: 'a', t: notice, notice: true }], turn: 0, endAt: 0, done: false,
     heard: false, spoke: true, firstDone: true, firstAt: now, noticeEnd: now, notice, lastAt: now, nudged: 0, hold: 0, callerTalking: false,
     kind: w.kind, name: w.name, relation: w.relation, ring: w.ring, number: row.from_num || '', callback: '', about: set.about || '', urgent: set.urgent || '',
-    callbackAbout, night: night(now), patchTried: false, patchAt: 0, patching: false, patchFailed: false };
+    callbackAbout, night: night(now), patchTried: test, patchAt: 0, patching: false, patchFailed: false, test };
   if (w.ring) s.whisper = (w.name || 'Family') + ' is calling.';
   const L = await hqLine(env); s.callback = (L && L.number) || '';
   return s;
@@ -259,14 +260,14 @@ export async function finishIn(env, s) {
     .bind(o.result, o.summary, o.callback ? 1 : 0, o.urgent ? 1 : 0, o.best, JSON.stringify((s.msgs || []).slice(-60)), now, row.id).run();
   if (!(r.meta && r.meta.changes)) return false;
   // One push, only when he should do something: call back (loud when urgent), or a missed patch.
-  const who = row.name || pretty(row.from_num) || 'Someone';
+  const who = row.who === 'test' ? 'your test call' : row.name || pretty(row.from_num) || 'Someone';
   if (o.result === 'patched' || o.result === 'spam') return true;
   if (o.result === 'hangup') {   // only people he knows: a stranger who hangs up on an assistant is usually a robocall
-    if (!/^(family|contact)$/.test(row.who || '')) return true;
+    if (!/^(family|contact|test)$/.test(row.who || '')) return true;
     o.summary = 'They hung up before leaving a message.'; o.callback = true;
   }
   const p = o.callback || row.patch && row.patch !== 'connected'
-    ? { title: (o.urgent ? 'Urgent: ' : '') + 'Call back ' + who, body: o.summary + (o.best ? '\nBest time: ' + o.best : ''), priority: o.urgent ? 'high' : 'default', loud: !!o.urgent, tags: 'telephone_receiver', click: E164.test(row.from_num || '') ? 'tel:' + row.from_num : '' }
+    ? { title: row.who === 'test' ? 'Test call: what Max took down' : (o.urgent ? 'Urgent: ' : '') + 'Call back ' + who, body: o.summary + (o.best ? '\nBest time: ' + o.best : ''), priority: o.urgent ? 'high' : 'default', loud: !!o.urgent, tags: 'telephone_receiver', click: E164.test(row.from_num || '') ? 'tel:' + row.from_num : '' }
     : { title: who + ' called. Handled.', body: o.summary, priority: 'low', tags: 'telephone_receiver' };
   try { const { push } = await import('./push.js'); const got = await push(env, p); await env.DB.prepare('UPDATE hq_calls_in SET pushed = ?1 WHERE id = ?2').bind(typeof got === 'string' ? got.slice(0, 40) : 'sent', row.id).run(); } catch (e) { /* it is on Gates HQ */ }
   return true;

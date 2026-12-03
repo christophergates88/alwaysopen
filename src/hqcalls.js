@@ -615,7 +615,7 @@ export class HqCallRoom extends DurableObject {
       if (why && !c.patchTried && !c.spam) {
         if (await A.patchOk(env, c, Date.now())) { c.whisper = why; c.patchAt = Date.now() + speakMs(spokenText) + 300; c.endAt = 0; }
         else { c.patchTried = true; c.patchFailed = true; c.endAt = 0; sorry = A.CANT_LINE; }
-      }
+      } else if (why && c.test && !c.spam && !c.testSaid) { c.testSaid = true; c.endAt = 0; sorry = A.CANT_LINE; }   // his test call: what a caller hears when he can't be reached
     }
     await this.keep(c);
     if (sorry) return this.speak(c, sorry, false);
