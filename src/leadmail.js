@@ -740,6 +740,12 @@ export async function handleAuditPage(req, env, url, h) {
   const views = +lead.views || 0;
   await env.DB.prepare('UPDATE leads SET views = ?1 WHERE id = ?2').bind(String(views + 1), lead.id).run();
   // A mailed letter's QR code, opened for the first time: Christopher hears at once (mail.js).
+  // An emailed prospect opening their audit: Christopher hears once (prospect.js). Mail scanners open every link the
+  // moment an email lands, so only an open two minutes or more after it was sent counts.
+  if (/^prospect /.test(lead.origin || '') && !lead.engaged && Date.now() - (Date.parse(lead.audit_at || '') || 0) >= 120e3) {
+    await env.DB.prepare("UPDATE leads SET engaged = ?1 WHERE id = ?2 AND (engaged IS NULL OR engaged = '')").bind(iso(Date.now()), lead.id).run().catch(() => {});
+    if (h.ping) { try { await h.ping('Always Open: ' + one(lead.business) + ' opened their audit', one(lead.business) + (lead.town ? ' in ' + one(lead.town) : '') + ' opened the audit from our email' + (lead.grade ? ' (grade ' + lead.grade + ')' : '') + '. A good moment to call.'); } catch (e) { /* the page still shows */ } }
+  }
   if (!views && /^letter /.test(lead.origin || '')) { try { await (await import('./mail.js')).letterOpened(env, lead, h.letterPing ? { ping: h.letterPing } : null); } catch (e) { /* the page still shows */ } }
   const callBox = letter ? '<div class="copy"><b>' + (es ? '¿Quiere que Chris le llame?' : 'Want Chris to call you?') + '</b><form method="post"><input type="tel" name="phone" required autocomplete="tel" inputmode="tel" placeholder="(478) 555-0100" aria-label="' + (es ? 'Su número' : 'Your phone number') + '"><button type="submit">' + (es ? 'Llámenme' : 'Call me') + '</button></form><p class="note">' + (es ? 'O llame a Max a cualquier hora: ' : 'Or call Max any hour: ') + '<a style="color:#FF8C82" href="tel:+17064602226">(706) 460-2226</a></p></div>' : '';
   const copyBox = callBox + '<div class="copy"><b>' + (es ? '¿Se la mandamos por correo?' : 'Want a copy by email?') + '</b><form method="post"><input type="email" name="email" required autocomplete="email" placeholder="' + (es ? 'su@correo.com' : 'you@yourbusiness.com') + '" aria-label="Email"><button type="submit">' + (es ? 'Mandármela' : 'Email it to me') + '</button></form></div>';
