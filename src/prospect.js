@@ -277,7 +277,7 @@ export async function bookWithMax(env, b, now) {
   try { await (await import('./ledger.js')).sealRecord(he, { kind: 'consent_form', client_id: 'gates-hq', phone: number, body: { how: 'said yes in person to a call from Max, the automated assistant, to set a time; Christopher entered it with them on the walk-in list', who, business: biz, prospect: +b.id || null, at: iso(now) } }); } catch (e) { /* the call's own record still follows */ }
   const goal = 'Set a day and time for Christopher to come by ' + biz + ' and go over their free Google audit' + (who ? ' with ' + who : '') + '. ' + (who ? who + ' met Christopher in person and said a call to set this up was fine. ' : 'They met Christopher in person and said a call to set this up was fine. ') + 'It takes about 15 minutes and costs nothing. He lives in Eatonton and comes to them.';
   await he.DB.prepare("INSERT INTO hq_calls_out (at, number, business, goal, avail, status, approved_at, consent) VALUES (?1, ?2, ?3, ?4, ?5, 'approved', ?6, 1)")
-    .bind(iso(now), number, biz, goal, 'Weekdays 12 to 1 PM or after 5:30 PM, or Saturday morning.', iso(at)).run();
+    .bind(iso(now), number, biz, goal, 'Weekdays between 9:30 AM and 4:30 PM, or Saturday morning. A short visit, about 15 minutes. Only one visit on any one day. Never 6:00 to 8:00 PM.', iso(at)).run();
   return { ok: true, call_at: iso(at) };
 }
 // "Later" visits come back after 30 days (the cron).
