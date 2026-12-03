@@ -114,3 +114,32 @@ test('the walk-in list: fresh names by place ID, what to say at the door, and a 
   assert.equal(await P.walkMorning(env, at8 + 600e3, { ping: async (t) => pings.push(t) }), 0);
   assert.deepEqual(pings, [['Always Open: 2 businesses worth a visit', 'https://alwaysopenoffice.com/ops/walk']]);
 });
+
+test('"Interested, have Max call": the yes is sealed, the call waits for the next weekday morning, then goes with consent on record', async () => {
+  const { readFileSync } = await import('node:fs');
+  const HC = await import('../src/hqcalls.js'), L = await import('../src/ledger.js');
+  const env = await setup();
+  Object.assign(env, { VOICE_KEY: 'k', TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't', ANTHROPIC_API_KEY: 'x' });
+  await HC.ensureHqCalls(env);
+  await env.DB.prepare("INSERT OR REPLACE INTO hq_kv (k, at, v) VALUES ('walls', 'x', ?1)").bind(readFileSync(new URL('./fixtures/call-limits.json', import.meta.url), 'utf8')).run();
+  const dials = [];
+  globalThis.fetch = async (url, init) => { url = String(url); if (url.includes('/Calls.json')) { dials.push(String(init.body)); return new Response(JSON.stringify({ sid: 'CA' + 'd'.repeat(32) }), { status: 201 }); } return new Response('{}'); };
+  const list = [G('p4', 'No Site Plumbing', '')];
+  await P.prospectCron(env, NOW, hooks(list, {}, {}));
+  const id = (await env.DB.prepare("SELECT id FROM prospects WHERE place_id = 'p4'").first()).id;
+  const TAP = Date.parse('2026-12-03T22:30:00Z');   // Thursday 5:30 PM Eastern, at their door
+  assert.equal((await P.bookWithMax(env, { id, name: 'Dale', phone: '12345', business: 'No Site Plumbing' }, TAP)).ok, false, 'a bad number is refused');
+  const r = await P.bookWithMax(env, { id, name: 'Dale', phone: '(706) 555-0144', business: 'No Site Plumbing' }, TAP);
+  assert.equal(r.ok, true);
+  assert.equal(r.call_at, '2026-12-04T14:30:00.000Z', 'Friday 9:30 AM Eastern');
+  const row = await env.DB.prepare('SELECT * FROM hq_calls_out').first();
+  assert.deepEqual([row.number, row.status, +row.consent], ['+17065550144', 'approved', 1]);
+  assert.match(row.goal, /come by No Site Plumbing and go over their free Google audit with Dale/);
+  const seal = await env.DB.prepare("SELECT * FROM seal_log WHERE kind = 'consent_form'").first();
+  assert.match(seal.body, /said yes in person to a call from Max/);
+  assert.equal((await L.verify(env)).ok, true);
+  assert.equal((await P.bookWithMax(env, { id, name: 'Dale', phone: '7065550144', business: 'No Site Plumbing' }, TAP)).already, true, 'never two calls to one number');
+  assert.equal(await HC.hqCallsTick(env, TAP + 60e3), 0); assert.equal(dials.length, 0, 'not tonight');
+  assert.equal(await HC.hqCallsTick(env, Date.parse(r.call_at) + 60e3), 1);
+  assert.equal(dials.length, 1); assert.match(dials[0], /To=%2B17065550144/);
+});
