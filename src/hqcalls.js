@@ -420,7 +420,7 @@ ${TAGS}`;
 export function headFor(s, now) {
   const e = eastern(now);
   return `NOW: ${e.wd} ${e.date}, ${e.clock} Eastern.\n` + (s.kind === 'family' ? `CALLING: ${s.name}, his ${s.relation || 'family member'}.\n` : `CALLING: ${s.business} at ${pretty(s.number)}.\n`) +
-    `HIS GOAL: ${s.goal}\nHIS AVAILABILITY: ${s.avail || 'Weekdays 12:00 to 1:00 PM or after 5:30 PM, or Saturday morning. Never 6:00 to 8:00 PM.'}`;
+    `HIS GOAL: ${s.goal}\nHIS AVAILABILITY: ${s.avail || 'Weekdays 9:30 AM to 6:00 PM, or Saturday morning. Never 6:00 to 8:00 PM.'}`;
 }
 // The conversation for Claude: his goal first, then what each side said, roles alternating.
 export function convoFor(s, now, first) {
