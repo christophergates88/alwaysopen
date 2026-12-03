@@ -43,6 +43,7 @@ const QUIET_MS = 10000;                            // silence after its line: "A
 const GONE_MS = 25000;                             // and this much more: it says goodbye
 const HOLD_MS = 8 * 60000;                         // the longest it stays on hold
 const WRAP_MS = 9 * 60000;                         // wraps the call up after this (Twilio cuts it at 10 minutes)
+const PATCH_WAIT_MS = 90000;                       // a call to him being put through: how long the room waits for the caller to come back
 const MODEL = 'claude-sonnet-5-5';
 
 const xa = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -171,6 +172,8 @@ export async function hqLineEnsure(env, now) {
 export async function hqLineCall(env, f) {
   const from = String(f.get('From') || ''), to = String(f.get('To') || '');
   await ensureHqCalls(env);
+  // Answering is on (hqanswer.js, hq_kv 'answer'): Max picks up, takes the message, and puts him through only when needed.
+  try { const A = await import('./hqanswer.js'); if ((await A.answerSettings(env)).on) return await A.inboundCall(env, f); } catch (e) { /* rings his cell as before */ }
   const c = E164.test(from) ? await env.DB.prepare('SELECT business, goal, kind FROM hq_calls_out WHERE number = ?1 ORDER BY id DESC LIMIT 1').bind(from).first() : null;
   try {
     const { push } = await import('./push.js');
@@ -470,8 +473,9 @@ export class HqCallRoom extends DurableObject {
   constructor(ctx, env) { super(ctx, env); this.env = hqEnv(env); }
   async fetch(req) {
     if (this.ctx.getWebSockets().length) return new Response('Busy', { status: 409 });
-    const id = +new URL(req.url).searchParams.get('id') || 0;
+    const q = new URL(req.url).searchParams, id = +q.get('id') || 0;
     if (id) await this.ctx.storage.put('id', id);
+    if (q.get('m') === 'in' && !(await this.ctx.storage.get('mode'))) await this.ctx.storage.put('mode', 'in');   // a call to him (hqanswer.js)
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
     return new Response(null, { status: 101, webSocket: pair[0] });
@@ -500,8 +504,9 @@ export class HqCallRoom extends DurableObject {
 
   async onSetup(m) {
     const was = await this.load();
-    if (was && !was.done) { was.closedAt = 0; was.callerTalking = false; await this.keep(was); await this.tick(1000); return; }   // back after a drop
+    if (was && !was.done) { was.closedAt = 0; was.callerTalking = false; if (was.patching) { was.patching = false; was.patchFailed = true; was.patchAt = 0; } await this.keep(was); await this.tick(1000); return; }   // back after a drop (or after he didn't take a call he was rung for)
     if (was) return;
+    if ((await this.ctx.storage.get('mode')) === 'in') return this.setupIn(m);
     const env = this.env, id = await this.ctx.storage.get('id');
     await ensureHqCalls(env);
     const row = id ? await env.DB.prepare('SELECT * FROM hq_calls_out WHERE id = ?1').bind(id).first() : null;
@@ -519,6 +524,16 @@ export class HqCallRoom extends DurableObject {
     s.msgs.push({ r: 'a', t: s.notice, notice: true });
     // sealed record (ledger.js): the notice played first, word for word
     try { this.ctx.waitUntil((async () => (await import('./ledger.js')).sealRecord(env, { kind: 'disclosure_spoken', client_id: OPT_ID, phone: row.number, body: { call: sid, said: s.notice, before_capture: true } }))()); } catch (e) { /* best effort */ }
+    await this.keep(s);
+    await this.tick(1000);
+  }
+  // A call to him that his calls line picked up (hqanswer.js): the greeting with the notice played as it answered.
+  async setupIn(m) {
+    const A = await import('./hqanswer.js'), env = this.env, sid = String(m.callSid || '');
+    const s = await A.setupIn(env, await this.ctx.storage.get('id'), sid, Date.now());
+    if (!s) { this.out({ type: 'end', handoffData: '{"reason":"unknown"}' }); return; }
+    s.noticeEnd = s.started + speakMs(s.notice) + 500; s.firstAt = s.lastAt = s.noticeEnd; if (s.ring) s.patchAt = s.noticeEnd;
+    try { this.ctx.waitUntil((async () => (await import('./ledger.js')).sealRecord(env, { kind: 'disclosure_spoken', client_id: OPT_ID, phone: s.number || '', body: { call: sid, said: s.notice, before_capture: true, inbound: true } }))()); } catch (e) { /* best effort */ }
     await this.keep(s);
     await this.tick(1000);
   }
@@ -542,6 +557,7 @@ export class HqCallRoom extends DurableObject {
     if (this.live) this.drop();
     s.heard = true; s.nudged = 0; s.lastAt = Date.now();
     s.msgs.push({ r: 'u', t: text }); s.turn++;
+    if (s.mode === 'in' && (s.patching || (s.patchAt && !s.patchTried))) { await this.keep(s); return; }   // he is being rung: kept, not answered
     if (s.endAt) s.endAt = 0;   // they said something over the goodbye: answer it (the reply decides whether to end)
     await this.keep(s);
     return this.answer(s, false);
@@ -562,16 +578,19 @@ export class HqCallRoom extends DurableObject {
     const L = { turn, dead: false, ctl: new AbortController(), t0: Date.now(), walls: [] };
     L.sp = new Speaker(o => { if (!L.dead) this.out(o); }, 'en-US', { chunk: env.VOICE_CHUNK });
     this.live = L;
+    const IN = s.mode === 'in', A = IN ? await import('./hqanswer.js') : null;
     const C = wallsNow('hq_kv') || await wallsFor(env.DB, 'hq_kv');
-    const wctx = { allowNumbers: [s.number, s.callback].filter(Boolean), family: s.kind === 'family', goal: [s.goal, s.avail].join(' ') };
+    const wctx = { allowNumbers: [s.number, s.callback].filter(Boolean), family: s.kind === 'family', goal: IN ? (s.about || '') : [s.goal, s.avail].join(' ') };
     const gate = sentenceGate(t => { if (!L.dead) L.sp.push(t); }, x => checkHqCallOut(C, x, wctx), f => fallbackFor(f, 'hq'), f => { L.walls.push(f); const p = noteHits(env.DB, 'hqcall', f); try { this.ctx.waitUntil(p); } catch (e) { /* runs anyway */ } });
-    let raw = '';
+    let raw = '', failed = false;
     try {
-      raw = await claude(env, systemFor(s), convoFor(s, Date.now(), first), t => { if (!L.dead) gate.push(t); }, L.ctl.signal);
+      raw = await claude(env, IN ? A.systemIn(s) : systemFor(s), IN ? A.convoIn(s, Date.now(), first) : convoFor(s, Date.now(), first), t => { if (!L.dead) gate.push(t); }, L.ctl.signal);
       gate.end();
     } catch (e) {
       if (L.dead) return;
-      raw = s.msgs.some(x => x.r === 'a' && !x.notice) ? 'Sorry, could you say that again?' : (s.kind === 'family' ? 'Hi, this is Christopher’s automated assistant. He’ll call you back soon. Bye.[END]' : 'Hi, this is an automated assistant calling for Christopher Gates. He’ll call back soon. Goodbye.[END]');
+      failed = true;
+      raw = IN ? (s.cerr ? 'I’m having trouble on my end. I’ll make sure Christopher knows you called, and he’ll call you back. Goodbye.[END]' : 'Sorry, could you say that again?')
+        : s.msgs.some(x => x.r === 'a' && !x.notice) ? 'Sorry, could you say that again?' : (s.kind === 'family' ? 'Hi, this is Christopher’s automated assistant. He’ll call you back soon. Bye.[END]' : 'Hi, this is an automated assistant calling for Christopher Gates. He’ll call back soon. Goodbye.[END]');
       L.sp.push(raw);
     }
     if (L.dead) return;
@@ -588,7 +607,18 @@ export class HqCallRoom extends DurableObject {
     if (tg.end || L.sp.flags.end || endsWithGoodbye(spokenText)) c.endAt = Date.now() + speakMs(spokenText) + 900;
     c.lastAt = Date.now() + speakMs(spokenText);
     if (first) c.firstDone = true;
+    let sorry = '';
+    if (IN) {
+      c.cerr = failed ? (c.cerr || 0) + 1 : 0;
+      if (A.spamOf(raw)) c.spam = true;
+      const why = A.patchOf(raw);
+      if (why && !c.patchTried && !c.spam) {
+        if (await A.patchOk(env, c, Date.now())) { c.whisper = why; c.patchAt = Date.now() + speakMs(spokenText) + 300; c.endAt = 0; }
+        else { c.patchTried = true; c.patchFailed = true; c.endAt = 0; sorry = A.CANT_LINE; }
+      }
+    }
     await this.keep(c);
+    if (sorry) return this.speak(c, sorry, false);
     await this.tick(1000);
   }
   async speak(s, text, end) {
@@ -605,11 +635,24 @@ export class HqCallRoom extends DurableObject {
     if (!s || s.finalized) return;
     const now = Date.now();
     if (!this.ctx.getWebSockets().length) {
+      if (s.patching && !s.done) {   // he is being rung (hqanswer.js): the caller comes back to this room if he doesn't take it
+        let row = null; try { row = await this.env.DB.prepare('SELECT pressed FROM hq_calls_in WHERE id = ?1').bind(s.id).first(); } catch (e) { row = null; }
+        if ((row && row.pressed) || now - (s.patchStart || now) > PATCH_WAIT_MS) { await this.finalize(row && row.pressed ? 'patched' : 'closed'); return; }
+        await this.tick(3000); return;
+      }
       if (!s.closedAt) { s.closedAt = now; await this.keep(s); }
       if (now - s.closedAt < 20000 && !s.done) { await this.tick(2000); return; }   // a reconnect may be on its way
       await this.finalize('closed'); return;
     }
     if (s.done) { await this.tick(20000); return; }
+    // A call to him that needs him: once the "let me get him" line is said, the relay ends and his cell rings (hqanswer.js).
+    if (s.mode === 'in' && s.patchAt && !s.patchTried && now >= s.patchAt && !this.live) {
+      s.patching = true; s.patchTried = true; s.patchStart = now; await this.keep(s);
+      try { await (await import('./hqanswer.js')).markPatch(this.env, s); } catch (e) { /* the dial still happens */ }
+      this.out({ type: 'end', handoffData: JSON.stringify({ reason: 'patch' }) });
+      await this.tick(3000); return;
+    }
+    if (s.patching) { await this.tick(3000); return; }
     if (s.endAt && now >= s.endAt) {
       s.done = true; await this.keep(s);
       this.out({ type: 'end', handoffData: JSON.stringify({ reason: 'done' }) });
@@ -619,11 +662,12 @@ export class HqCallRoom extends DurableObject {
     if (!this.live && !s.endAt) {
       if (!s.heard && !s.spoke && ((now >= s.firstAt && !s.callerTalking) || now >= s.firstAt + 6000)) { await this.answer(s, true); return; }
       const quiet = now - (s.lastAt || now);
-      if (now - s.started > WRAP_MS) { await this.speak(s, s.kind === 'family' ? 'I need to let you go. Christopher will call you. Bye.' : 'I need to let you go now. Christopher will follow up. Thank you, goodbye.', true); return; }
-      if (s.hold) { if (now - s.hold > HOLD_MS) { await this.speak(s, 'I’m sorry, I can’t hold any longer. Christopher will call back. Goodbye.', true); return; } }
+      const IN = s.mode === 'in';
+      if (now - s.started > WRAP_MS) { await this.speak(s, IN ? 'I need to let you go. I’ll make sure Christopher gets your message. Goodbye.' : s.kind === 'family' ? 'I need to let you go. Christopher will call you. Bye.' : 'I need to let you go now. Christopher will follow up. Thank you, goodbye.', true); return; }
+      if (s.hold) { if (now - s.hold > HOLD_MS) { await this.speak(s, IN ? 'I’ll make sure Christopher gets your message. Goodbye.' : 'I’m sorry, I can’t hold any longer. Christopher will call back. Goodbye.', true); return; } }
       else if (s.spoke && !s.callerTalking && !s.agentTalking && quiet > QUIET_MS) {
         if (!s.nudged) { s.nudged = 1; await this.speak(s, 'Hello? Are you still there?', false); return; }
-        if (quiet > GONE_MS) { await this.speak(s, 'I’ll have Christopher call back. Goodbye.', true); return; }
+        if (quiet > GONE_MS) { await this.speak(s, IN ? 'I’ll let Christopher know you called. Goodbye.' : 'I’ll have Christopher call back. Goodbye.', true); return; }
       }
     }
     await this.tick(now - s.started < 15000 ? 1000 : 2000);
@@ -644,6 +688,16 @@ export class HqCallRoom extends DurableObject {
     await this.keep(s);
     return true;
   }
+  // Called by hqanswer.js when he didn't take the call he was rung for: the caller is back here and leaves a message.
+  async patchBack() {
+    const s = await this.load();
+    if (!s || s.done || s.finalized) return false;
+    const A = await import('./hqanswer.js');
+    s.patching = false; s.patchFailed = true; s.patchAt = 0; s.closedAt = Date.now(); s.nudged = 0;
+    s.msgs.push({ r: 'a', t: A.BACK_LINE }); s.spoke = true; s.lastAt = Date.now() + speakMs(A.BACK_LINE);
+    await this.keep(s); await this.tick(2000);
+    return true;
+  }
   // The write-up: once per call, whoever gets here first (the socket closing, the alarm, Twilio's status callback).
   async finalize(why) {
     const s = await this.load();
@@ -652,6 +706,7 @@ export class HqCallRoom extends DurableObject {
     s.finalized = true; s.done = true; await this.keep(s);
     this.drop();
     const env = this.env;
+    if (s.mode === 'in') { await (await import('./hqanswer.js')).finishIn(env, s); try { await this.ctx.storage.deleteAlarm(); } catch (e) {} return 'done'; }
     const row = await env.DB.prepare('SELECT * FROM hq_calls_out WHERE id = ?1').bind(s.id).first();
     if (!row) return 'none';
     const res = await sumUp(env, row, s.msgs);

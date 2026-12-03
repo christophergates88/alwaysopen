@@ -116,6 +116,8 @@ export async function handleVoice(req, env, ctx, url) {
   if (kind === 'ws') return relaySocket(req, env, p[2] || '', url);
   // Gates HQ's calls for Christopher (hqcalls.js): their own relay socket, checked by its own token.
   if (kind === 'hqws') return (await import('./hqcalls.js')).hqSocket(req, (await import('./hqdb.js')).hqEnv(env), p[2] || '', url);
+  // Calls to him that his calls line answers (hqanswer.js): their own socket and token.
+  if (kind === 'hqinws') return (await import('./hqanswer.js')).inSocket(req, (await import('./hqdb.js')).hqEnv(env), p[2] || '', url);
   if (kind === 'drill' && req.method === 'GET') return (await import('./callcheck.js')).drillAudio(env, p[2] || '', p[3] || '');
   if (!env.VOICE_KEY || !p[2] || !safeEq(p[2], env.VOICE_KEY)) return txt('Not found', 404);
   if (kind === 'diag' && req.method === 'GET') return diag(env);
@@ -132,6 +134,14 @@ export async function handleVoice(req, env, ctx, url) {
   try {
     if (kind === 'sms') return await handleSms(req, env, form, true);
     // Gates HQ calls for Christopher (hqcalls.js): the call he approved, its relay ending, its result, and his calls line.
+    // Calls to him that his calls line answered (hqanswer.js): the relay ending, ringing his cell, his key press, the dial's end.
+    if (/^hqin(after|patch|whisper|press)$/.test(kind)) {
+      const A = await import('./hqanswer.js'), he = (await import('./hqdb.js')).hqEnv(env);
+      if (kind === 'hqinafter') return await A.inAfter(he, url, form);
+      if (kind === 'hqinwhisper') return await A.inWhisper(he, url);
+      if (kind === 'hqinpress') return await A.inPress(he, url, form);
+      return await A.inPatchDone(he, url, form);
+    }
     if (/^hq(c|cafter|cstatus|line|linedone|linesms)$/.test(kind)) {
       // in Gates HQ's own database (hqdb.js)
       const hc = await import('./hqcalls.js'), he = (await import('./hqdb.js')).hqEnv(env);
