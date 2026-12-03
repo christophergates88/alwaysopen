@@ -250,6 +250,36 @@ export async function markVisit(env, id, outcome, now) {
   const r = await env.DB.prepare("UPDATE prospects SET status = 'visited', note = ?1, sent_at = ?2 WHERE id = ?3 AND status IN ('ready', 'visit')").bind(o, iso(now), +id).run();
   return { ok: !!(r.meta && r.meta.changes), outcome: o };
 }
+// The next weekday morning at 9:30 Eastern, as a UTC time.
+export function nextMorning(now) {
+  for (let d = 1; d <= 4; d++) {
+    const t = new Date(now + d * DAY), p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(t).map(x => [x.type, x.value]));
+    if (/Sat|Sun/.test(p.weekday)) continue;
+    for (const off of [5, 4]) { const at = Date.parse(p.year + '-' + p.month + '-' + p.day + 'T' + String(9 + off).padStart(2, '0') + ':30:00Z'); if (+new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(new Date(at)) === 9) return at; }
+  }
+  return now + DAY;
+}
+// "Interested, and OK for Max to call" (his choice, Dec 2 2026): the owner said yes in front of Christopher, who types
+// their name and number and taps the button with them. That yes is sealed (ledger.js), and Max calls the next weekday
+// morning from Christopher's calls line to set a time for him to come by: the same calls-for-Christopher machinery as
+// Gates HQ (hqcalls.js), so the call opens with the automated-and-recorded notice and goes through the calling rules.
+// b: {id, name, phone, business}. Returns {ok, call_at} or {ok: false, why}.
+export async function bookWithMax(env, b, now) {
+  now = now || Date.now();
+  const d = String(b.phone || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  if (!/^[2-9]\d{2}[2-9]\d{6}$/.test(d)) return { ok: false, why: 'That phone number doesn\u2019t look right.' };
+  const who = one(b.name).slice(0, 40), biz = one(b.business).slice(0, 80) || 'the business';
+  const H = await import('./hqcalls.js'), he = (await import('./hqdb.js')).hqEnv(env);
+  await H.ensureHqCalls(he);
+  const number = '+1' + d, at = nextMorning(now);
+  const dup = await he.DB.prepare("SELECT id FROM hq_calls_out WHERE number = ?1 AND status IN ('approved', 'dialing', 'talking')").bind(number).first();
+  if (dup) return { ok: true, call_at: iso(at), already: true };
+  try { await (await import('./ledger.js')).sealRecord(he, { kind: 'consent_form', client_id: 'gates-hq', phone: number, body: { how: 'said yes in person to a call from Max, the automated assistant, to set a time; Christopher entered it with them on the walk-in list', who, business: biz, prospect: +b.id || null, at: iso(now) } }); } catch (e) { /* the call's own record still follows */ }
+  const goal = 'Set a day and time for Christopher to come by ' + biz + ' and go over their free Google audit' + (who ? ' with ' + who : '') + '. ' + (who ? who + ' met Christopher in person and said a call to set this up was fine. ' : 'They met Christopher in person and said a call to set this up was fine. ') + 'It takes about 15 minutes and costs nothing. He lives in Eatonton and comes to them.';
+  await he.DB.prepare("INSERT INTO hq_calls_out (at, number, business, goal, avail, status, approved_at, consent) VALUES (?1, ?2, ?3, ?4, ?5, 'approved', ?6, 1)")
+    .bind(iso(now), number, biz, goal, 'Weekdays 12 to 1 PM or after 5:30 PM, or Saturday morning.', iso(at)).run();
+  return { ok: true, call_at: iso(at) };
+}
 // "Later" visits come back after 30 days (the cron).
 export async function walkSweep(env, now) {
   now = now || Date.now();
@@ -260,21 +290,26 @@ export function doorLine(x) {
   const f = (x.fixes || [])[0];
   return 'Hi, I\u2019m Chris, I live here in Eatonton. I run Always Open. We graded how ' + (x.name || 'your business') + ' looks to people searching Google, and you got a ' + x.grade + '.' + (f ? ' The first thing I\u2019d fix: ' + f.title.toLowerCase() + '.' : '') + ' Can I show you the audit? It\u2019s free.';
 }
-const PAGE_CSS = 'body{margin:0;background:#0A0D13;color:#E8ECF4;font:17px/1.45 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;padding:18px 14px 60px;max-width:560px;margin:auto}h1{font-size:1.5rem;margin:0 0 4px}.sub{color:#8A93A6;margin:0 0 18px}.c{border:1px solid #232A38;border-radius:16px;padding:16px;margin:0 0 14px;background:#10141D}.g{float:right;font:800 30px/1 system-ui;width:52px;height:52px;border-radius:50%;display:grid;place-items:center;border:2px solid #FF6A5E;color:#FF6A5E;box-shadow:0 0 12px rgba(255,106,94,.5)}.g.C{border-color:#FF8A5E;color:#FF8A5E}.n{font-weight:700;font-size:1.15rem;margin:0 60px 2px 0}.a{color:#8A93A6;margin:0 60px 10px 0}.f{margin:0 0 4px}.say{background:#0A0D13;border-radius:10px;padding:10px 12px;margin:10px 0;color:#C9D1E0;font-size:.95rem}.b{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.b a,.b button{flex:1 1 30%;min-height:46px;border-radius:10px;border:1px solid #2A3345;background:#161C28;color:#E8ECF4;font:600 15px system-ui;text-decoration:none;display:grid;place-items:center;padding:0 8px}.b .go{background:#FF6A5E;color:#1A0605;border:0}.b .yes{background:#5CC9A4;color:#04140E;border:0}.nil{color:#8A93A6;text-align:center;padding:40px 0}';
+const PAGE_CSS = 'body{margin:0;background:#0A0D13;color:#E8ECF4;font:17px/1.45 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;padding:18px 14px 60px;max-width:560px;margin:auto}h1{font-size:1.5rem;margin:0 0 4px}.sub{color:#8A93A6;margin:0 0 18px}.c{border:1px solid #232A38;border-radius:16px;padding:16px;margin:0 0 14px;background:#10141D}.g{float:right;font:800 30px/1 system-ui;width:52px;height:52px;border-radius:50%;display:grid;place-items:center;border:2px solid #FF6A5E;color:#FF6A5E;box-shadow:0 0 12px rgba(255,106,94,.5)}.g.C{border-color:#FF8A5E;color:#FF8A5E}.n{font-weight:700;font-size:1.15rem;margin:0 60px 2px 0}.a{color:#8A93A6;margin:0 60px 10px 0}.f{margin:0 0 4px}.say{background:#0A0D13;border-radius:10px;padding:10px 12px;margin:10px 0;color:#C9D1E0;font-size:.95rem}.b{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.b a,.b button{flex:1 1 30%;min-height:46px;border-radius:10px;border:1px solid #2A3345;background:#161C28;color:#E8ECF4;font:600 15px system-ui;text-decoration:none;display:grid;place-items:center;padding:0 8px}.b .go{background:#FF6A5E;color:#1A0605;border:0}.b .yes{background:#5CC9A4;color:#04140E;border:0}.nil{color:#8A93A6;text-align:center;padding:40px 0}.mx{margin-top:12px;border-top:1px solid #232A38;padding-top:12px}.mx input{display:block;width:100%;box-sizing:border-box;min-height:46px;margin:0 0 8px;border-radius:10px;border:1px solid #2A3345;background:#0A0D13;color:#E8ECF4;font:16px system-ui;padding:0 12px}';
 export function walkHtml(w, tok) {
   const cards = w.list.map(x => '<div class="c" id="p' + x.id + '"><div class="g ' + esc(x.grade) + '">' + esc(x.grade) + '</div><p class="n">' + esc(x.name) + '</p><p class="a">' + esc(x.address) + ' \u00b7 ' + esc(x.trade) + '</p>' +
     (x.fixes || []).map((f, i) => '<p class="f">' + (i + 1) + '. ' + esc(f.title) + '</p>').join('') +
     '<p class="say"><b>Say:</b> ' + esc(doorLine(x)) + '</p><div class="b">' + (x.maps ? '<a class="go" href="' + esc(x.maps) + '">Directions</a>' : '') +
-    '<button class="yes" data-id="' + x.id + '" data-o="interested">Interested</button><button data-id="' + x.id + '" data-o="later">Come back</button><button data-id="' + x.id + '" data-o="no">Not interested</button><button data-id="' + x.id + '" data-o="gone">Closed / not a fit</button></div></div>').join('');
+    '<button class="yes" data-open="' + x.id + '">Interested</button><button data-id="' + x.id + '" data-o="later">Come back</button><button data-id="' + x.id + '" data-o="no">Not interested</button><button data-id="' + x.id + '" data-o="gone">Closed / not a fit</button></div>' +
+    '<div class="mx" id="m' + x.id + '" hidden data-biz="' + esc(x.name) + '"><p class="f"><b>Have Max call them tomorrow morning to set a time?</b></p><p class="a" style="margin:0 0 8px">Ask them: \u201cOK if Max, my automated assistant, calls you to set a time? The call may be recorded.\u201d</p>' +
+    '<input placeholder="Their first name" autocomplete="off" class="nm"><input placeholder="Their phone number" inputmode="tel" autocomplete="off" class="ph"><div class="b"><button class="yes" data-max="' + x.id + '">They said yes: have Max call</button><button data-id="' + x.id + '" data-o="interested">I\u2019ll call them myself</button></div><p class="er" style="color:#FF8A5E;margin:8px 0 0"></p></div></div>').join('');
   return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Walk-in list</title><style>' + PAGE_CSS + '</style></head><body><h1>Walk-in list</h1><p class="sub">' +
     (w.list.length ? 'Worst grades first, closest towns first. ' + w.left + ' graded and waiting. Tap what happened after each visit.' : '') + '</p>' + (cards || '<p class="nil">Nothing to visit yet. The Prospector is still grading businesses; check back in an hour.</p>') +
-    '<script>document.addEventListener("click",function(e){var b=e.target.closest("button[data-id]");if(!b)return;b.disabled=true;fetch("/ops/walk/done",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({t:' + JSON.stringify(String(tok || '')) + ',id:b.dataset.id,outcome:b.dataset.o})}).then(function(r){return r.json()}).then(function(j){if(j&&j.ok){var c=document.getElementById("p"+b.dataset.id);c.style.opacity=.35;c.querySelector(".b").innerHTML="<span style=\"color:#5CC9A4\">Saved: "+j.outcome+"</span>"}else b.disabled=false}).catch(function(){b.disabled=false})});</script></body></html>';
+    '<script>var T=' + JSON.stringify(String(tok || '')) + ';function post(o,b,c){b.disabled=true;o.t=T;fetch("/ops/walk/done",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(o)}).then(function(r){return r.json()}).then(function(j){if(j&&j.ok){c.style.opacity=.45;var w=j.call_at?"Max calls "+new Date(j.call_at).toLocaleString([],{weekday:"long",hour:"numeric",minute:"2-digit"}):"Saved: "+j.outcome;c.querySelector(".b").innerHTML="<span style=\\"color:#5CC9A4\\">"+w+"</span>";var m=c.querySelector(".mx");if(m)m.hidden=true}else{b.disabled=false;var e=c.querySelector(".er");if(e)e.textContent=(j&&j.why)||"That didn\u2019t save. Try again."}}).catch(function(){b.disabled=false})}document.addEventListener("click",function(e){var o=e.target.closest("button[data-open]");if(o){document.getElementById("m"+o.dataset.open).hidden=false;return}var x=e.target.closest("button[data-max]");if(x){var c=document.getElementById("p"+x.dataset.max),m=document.getElementById("m"+x.dataset.max);post({id:x.dataset.max,outcome:"interested",max:true,name:m.querySelector(".nm").value,phone:m.querySelector(".ph").value,business:m.dataset.biz},x,c);return}var b=e.target.closest("button[data-id]");if(!b)return;post({id:b.dataset.id,outcome:b.dataset.o},b,document.getElementById("p"+b.dataset.id))});</script></body></html>';
 }
 export async function handleWalk(req, env, url, h) {
   if (url.pathname === '/ops/walk/done') {
     let b = {}; try { b = await req.json(); } catch (e) { b = {}; }
     if (req.method !== 'POST' || !(await h.allowed(req, env, url, String(b.t || '')))) return new Response('{"ok":false}', { status: 403, headers: { 'content-type': 'application/json' } });
-    return new Response(JSON.stringify(await markVisit(env, b.id, b.outcome)), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+    let call = null;
+    if (b.outcome === 'interested' && b.max) { call = await bookWithMax(env, b); if (!call.ok) return new Response(JSON.stringify(call), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } }); }
+    const r = await markVisit(env, b.id, b.outcome);
+    return new Response(JSON.stringify(Object.assign(r, call ? { ok: true, call_at: call.call_at } : {})), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
   }
   if (!(await h.allowed(req, env, url))) return new Response('Not found', { status: 404 });
   return new Response(walkHtml(await walkList(env, Date.now(), 8, h), await h.boardToken(env)), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex', 'referrer-policy': 'no-referrer', 'set-cookie': await h.boardCookie(env) } });

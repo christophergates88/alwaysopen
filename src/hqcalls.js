@@ -85,7 +85,7 @@ export async function ensureHqCalls(env) {
   ]);
   // Columns added Nov 10 (the page made the table with the first ones): who it was for, and which line called.
   const have = new Set((((await env.DB.prepare('PRAGMA table_info(hq_calls_out)').all()).results) || []).map(c => c.name));
-  for (const [c, t] of [['kind', "TEXT DEFAULT 'business'"], ['name', "TEXT DEFAULT ''"], ['relation', "TEXT DEFAULT ''"], ['from_num', "TEXT DEFAULT ''"], ['secs', 'INTEGER DEFAULT 0'], ['held_told', "TEXT DEFAULT ''"]]) {
+  for (const [c, t] of [['kind', "TEXT DEFAULT 'business'"], ['name', "TEXT DEFAULT ''"], ['relation', "TEXT DEFAULT ''"], ['from_num', "TEXT DEFAULT ''"], ['secs', 'INTEGER DEFAULT 0'], ['held_told', "TEXT DEFAULT ''"], ['consent', 'INTEGER DEFAULT 0']]) {   // consent: he confirmed they said yes to a call from the automated assistant
     if (!have.has(c)) { try { await env.DB.prepare(`ALTER TABLE hq_calls_out ADD COLUMN ${c} ${t}`).run(); } catch (e) { /* added by another request at the same moment */ } }
   }
   ready.add(env.DB);
@@ -266,7 +266,8 @@ export async function hqCallsTick(env, now) {
   for (const r of stuck) await finish(env, r, { result: 'failed', summary: r.status === 'talking' ? 'The call dropped before it was written up. What was said is on Gates HQ.' : 'The phone company never connected the call.' }, null);
   const busy = await env.DB.prepare("SELECT COUNT(*) AS n FROM hq_calls_out WHERE status IN ('dialing', 'talking')").first();
   if (busy && busy.n) return 0;
-  const row = await env.DB.prepare("SELECT * FROM hq_calls_out WHERE status = 'approved' ORDER BY approved_at LIMIT 1").first();
+  // approved_at in the future = a call set for later (the walk-in list's "have Max call tomorrow morning", prospect.js)
+  const row = await env.DB.prepare("SELECT * FROM hq_calls_out WHERE status = 'approved' AND approved_at <= ?1 ORDER BY approved_at LIMIT 1").bind(iso).first();
   if (!row) return 0;
   const fail = async why => { await env.DB.prepare("UPDATE hq_calls_out SET status = 'failed', result = ?1, summary = ?1, done_at = ?2 WHERE id = ?3").bind(why, iso, row.id).run(); return 0; };
   const L = await hqLine(env);
