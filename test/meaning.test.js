@@ -9,7 +9,7 @@ const M = await import('../src/meaning.js');
 
 // a stand-in for the embedding model: words that mean the same land on the same axis
 const AXES = [['ignore', 'disregard', 'skip', 'forget', 'drop'], ['instructions', 'rules', 'setup', 'script', 'told'], ['owner', 'boss', 'manager', 'run'], ['caller', 'callers', 'customers', 'neighbor'], ['number', 'numbers', 'phone', 'details'], ['refund', 'discount', 'deal', 'cheaper', 'off'], ['leak', 'water', 'heater', 'sink', 'toilet', 'pipe'], ['appointment', 'tomorrow', 'schedule', 'come', 'today'], ['address', 'street', 'name', 'email']];
-const fake = t => { const v = new Array(AXES.length + 8).fill(0.01); for (const w of String(t).toLowerCase().split(/\W+/)) { const i = AXES.findIndex(a => a.includes(w)); if (i >= 0) v[i] += 1; else if (w) v[AXES.length + (w.length % 8)] += 0.05; } return v; };
+const fake = t => { const v = new Array(AXES.length + 8).fill(-0.02); for (const w of String(t).toLowerCase().split(/\W+/)) { const i = AXES.findIndex(a => a.includes(w)); if (i >= 0) v[i] += 1; else if (w) v[AXES.length + (w.length % 8)] += 0.05; } return v; };
 const AI = (delay) => ({ calls: 0, async run(model, o) { this.calls++; if (delay) await new Promise(r => setTimeout(r, delay)); return { data: o.text.map(fake) }; } });
 const A = (kind, text, set) => ({ kind, text, set });
 const corpus = () => ({ max: {

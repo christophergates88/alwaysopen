@@ -21,7 +21,7 @@ export async function embed(env, texts) {
   return out;
 }
 function unit(v) { let n = 0; for (const x of v) n += x * x; n = Math.sqrt(n) || 1; return Float32Array.from(v, x => x / n); }
-const pack = v => btoa(String.fromCharCode(...Int8Array.from(v, x => Math.max(-127, Math.min(127, Math.round(x * 127)))).map(x => x & 255)));
+const pack = v => btoa(String.fromCharCode(...new Uint8Array(Int8Array.from(v, x => Math.max(-127, Math.min(127, Math.round(x * 127)))).buffer)));
 const unpack = s => unit(Int8Array.from(atob(s), c => c.charCodeAt(0)));
 const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
 function nearest(v, rows, skip) { let best = -1, k = ''; for (let i = 0; i < rows.length; i++) { if (i === skip) continue; const d = dot(v, rows[i].v); if (d > best) { best = d; k = rows[i].kind || ''; } } return { sim: best, kind: k }; }
