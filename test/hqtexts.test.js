@@ -235,3 +235,70 @@ test('the Mac going quiet for 10 minutes pushes once in the daytime, and once mo
   assert.equal(await T.macWatch(e, noon + 40 * 60e3), 'back');
   assert.equal(pushes.length, 2); assert.match(pushes[0], /Mac is offline/); assert.match(pushes[1], /Mac is back/);
 });
+
+// Dec 5 2026: Owen writes too ("have Owen be able to respond to my text messages"). Owen runs on his Mac: the Mac asks
+// for the prompts, runs Owen, and sends Owen's decisions back as drafts. Every check that holds Claude holds Owen.
+async function postB(e, body) { const r = await T.handleHqText(new Request('https://x/ops/hq-text', { method: 'POST', body: JSON.stringify(body) }), e, json); return r.json(); }
+
+test('Owen: who writes is a setting, Claude by default; the prompts stage decides nothing, logs nothing and never asks Claude', async () => {
+  const e = env(); seen = [];
+  await setMode(e, 'on');
+  assert.equal((await T.settingsOf(e)).writer, 'claude');
+  await setMode(e, 'on', { writer: 'owen', about: 'Christopher, works 9 to 5' });
+  assert.equal((await T.settingsOf(e)).writer, 'owen');
+  const r = await postB(e, { stage: 'prompts', chats: [chat(), chat({ handle: '+14785550124', name: 'Al', new: ['can you venmo me 40'] })] });
+  assert.equal(r.writer, 'owen'); assert.equal(r.prompts.length, 2); assert.equal(r.decisions, undefined);
+  assert.equal(seen.length, 0, 'Claude is not asked');
+  assert.equal((await e.DB.prepare('SELECT COUNT(*) AS n FROM hq_text_log').first()).n, 0, 'nothing logged');
+  const [p, q] = r.prompts;
+  assert.equal(p.handle, '+14785550123'); assert.equal(p.system, T.OWEN_SYS); assert.deepEqual(p.schema.properties.action.enum, ['reply', 'escalate', 'none']);
+  assert.match(p.user, /FROM: Mike Barnes \(in his contacts\)/); assert.match(p.user, /Me: yo you still good for thursday/); assert.match(p.user, /ABOUT HIM: Christopher/);
+  assert.doesNotMatch(p.user, /do not reply this time/);
+  assert.match(q.user, /do not reply this time; Christopher handles it himself: money/, 'Owen is told about a hold, like Claude');
+  assert.ok(p.user.length < 3000, 'short enough for a small model');
+});
+
+test('Owen: his reply goes out through the same checks, logged as Owen’s; a money text, a made-up detail or a link is handed to Christopher', async () => {
+  const e = env(); seen = [];
+  await setMode(e, 'on', { writer: 'owen' });
+  const ok = { action: 'reply', category: 'logistics', urgent: false, reply: 'yep see you thursday', tell: 'Told Mike yes for Thursday.', suggest: '', todo: '' };
+  let r = await postB(e, { chats: [chat()], drafts: { '+14785550123': ok } });
+  assert.equal(seen.length, 0, 'Claude is not asked');
+  assert.equal(r.decisions[0].action, 'reply'); assert.equal(r.decisions[0].reply, 'yep see you thursday'); assert.equal(r.decisions[0].writer, 'owen');
+  assert.equal((await e.DB.prepare('SELECT writer FROM hq_text_log ORDER BY id DESC').first()).writer, 'owen');
+  // money in their text: code's hold wins over Owen, his words become the suggestion
+  r = await postB(e, { chats: [chat({ new: ['can you venmo me 40 for the tickets'] })], drafts: { '+14785550123': Object.assign({}, ok, { reply: 'sure' }) } });
+  assert.equal(r.decisions[0].action, 'escalate'); assert.equal(r.decisions[0].suggest, 'sure'); assert.match(r.decisions[0].approve, /\/hq\/t\//);
+  // the Mac's grounding check found a time that isn't in the chat or his schedule
+  r = await postB(e, { chats: [chat()], drafts: { '+14785550123': Object.assign({}, ok, { reply: '7:45 works', held: 'not in the chat: time 7:45' }) } });
+  assert.equal(r.decisions[0].action, 'escalate'); assert.match(r.decisions[0].why, /Owen: not in the chat/); assert.equal(r.decisions[0].suggest, '7:45 works');
+  // a link fails the reply check
+  r = await postB(e, { chats: [chat()], drafts: { '+14785550123': Object.assign({}, ok, { reply: 'here https://x.co' }) } });
+  assert.equal(r.decisions[0].action, 'escalate'); assert.equal(r.decisions[0].reply, '');
+  // an action that isn't one of the three is treated as "hand it to him"
+  r = await postB(e, { chats: [chat()], drafts: { '+14785550123': Object.assign({}, ok, { action: 'send_money' }) } });
+  assert.equal(r.decisions[0].action, 'escalate');
+});
+
+test('Owen: no draft (his Mac couldn’t answer) hands the text over and says so; Claude out with Owen as backup comes back for Owen, unlogged', async () => {
+  const e = env(); seen = [];
+  await setMode(e, 'on', { writer: 'owen' });
+  let r = await postB(e, { chats: [chat()], drafts: { '+14785550123': null } });
+  assert.equal(r.decisions[0].action, 'escalate'); assert.match(r.decisions[0].tell, /Owen couldn't read it/); assert.equal(seen.length, 0);
+  r = await postB(e, { chats: [chat()], drafts: {} });
+  assert.equal(r.decisions[0].action, 'escalate', 'a chat with no draft at all is handed over too');
+  // Claude writes and is out: with backup 'owen' the chat comes back in retry, not logged and not pushed
+  await setMode(e, 'on');
+  const before = (await e.DB.prepare('SELECT COUNT(*) AS n FROM hq_text_log').first()).n;
+  answers = [null];
+  r = await postB(e, { chats: [chat()], backup: 'owen' });
+  assert.deepEqual(r.retry, ['+14785550123']); assert.deepEqual(r.decisions, []);
+  assert.equal((await e.DB.prepare('SELECT COUNT(*) AS n FROM hq_text_log').first()).n, before);
+  // without backup it's handed to him as before
+  answers = [null];
+  r = await postB(e, { chats: [chat()] });
+  assert.equal(r.decisions[0].action, 'escalate'); assert.match(r.decisions[0].tell, /couldn't read it right now/); assert.deepEqual(r.retry, []);
+  // backup is ignored when drafts are already given (Owen's own answer is final)
+  r = await postB(e, { chats: [chat()], drafts: { '+14785550123': null }, backup: 'owen' });
+  assert.equal(r.decisions.length, 1); assert.deepEqual(r.retry, []);
+});
