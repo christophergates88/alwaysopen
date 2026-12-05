@@ -66,3 +66,31 @@ test('the shared ops key no longer opens Gates HQ\u2019s routes; Gates HQ\u2019s
   assert.equal((await site.call('/ops/hq-text-queue', { headers: { 'x-hq-key': 'n'.repeat(40) } })).status, 403, 'any other key');
   assert.equal((await site.call('/ops/hq-text-queue', { headers: { 'x-hq-internal': 'guess' } })).status, 403, 'the hand-on mark can\u2019t be guessed from outside');
 });
+
+test('a push from Gates HQ 2 goes straight to his phone, and waits in Gates HQ’s queue only if ntfy won’t take it (Dec 4 2026)', async () => {
+  const before = world.pushes.length;
+  const r = await ep.push({ title: 'Movement in the house', body: 'Kitchen, while everyone is away', priority: 'high', tags: 'rotating_light', loud: true, click: 'https://gates-hq-brain.example/#house', extra: 'ignored' });
+  assert.deepEqual(r, { ok: true, how: 'sent' });
+  assert.equal(world.pushes.length, before + 1, 'one push, at once');
+  const got = world.pushes[world.pushes.length - 1];
+  assert.equal(got.title, 'Movement in the house');
+  assert.equal(got.priority, 'high', 'loud keeps its priority at any hour');
+  assert.match(got.body, /Kitchen/);
+  assert.deepEqual(await ep.push({ title: '  ' }), { ok: false, how: 'off', error: 'no title' }, 'no title, nothing sent');
+  assert.equal(world.pushes.length, before + 1);
+  const odd = await ep.push({ title: 'x', priority: 'scream', click: 'javascript:alert(1)' });
+  assert.equal(odd.how, 'sent');
+  const last = world.pushes[world.pushes.length - 1];
+  assert.equal(last.click, '', 'only an https link rides along');
+  assert.ok(['default', 'low'].includes(last.priority), 'an unknown priority is plain (quiet at night)');
+  // ntfy down: it waits in Gates HQ's queue, loud and high, for the Mac relay and the 10-minute job
+  const down = new HqMac(site.ctx, Object.assign({}, env, { NTFY_URL: 'https://ntfy-down.example.test/topic' }));
+  const q = await down.push({ title: 'Movement at night', priority: 'high', loud: true });
+  assert.deepEqual(q, { ok: true, how: 'queued' });
+  const row = await (env.HQDB || DB).prepare("SELECT title, priority, orig, loud, status FROM push_queue WHERE title = 'Movement at night'").first();
+  assert.equal(row.status, 'queued');
+  assert.equal(row.orig, 'high');
+  assert.equal(row.loud, 1);
+  const none = new HqMac(site.ctx, Object.assign({}, env, { NTFY_URL: '' }));
+  assert.deepEqual(await none.push({ title: 'x' }), { ok: false, how: 'off' }, 'no push topic set: says so');
+});
