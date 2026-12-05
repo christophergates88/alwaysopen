@@ -7,6 +7,8 @@
 // pass, and they run exactly as when the Mac calls them here: through the same router, with this worker's ops key
 // added here (it never leaves this worker). The old way (the Mac straight to /ops/hq-*) keeps working too.
 import { WorkerEntrypoint } from 'cloudflare:workers';
+import { push } from './push.js';
+import { hqEnv } from './hqdb.js';
 
 // Dec 2 2026 (the review's shared-key finding): the hand-on no longer adds this worker's ops key. It marks the request
 // with a token made fresh in this isolate, which only code running here can know, and Gates HQ's routes take that, or
@@ -50,6 +52,23 @@ export async function handOn(env, ctx, req, worker) {
   return new Response(r.body, { status: r.status, headers: out });
 }
 
+// Dec 4 2026: a push from Gates HQ 2 that can't wait (SensePro's away and night watch while the Umbrel holds the
+// picture, which means the Mac is off) goes out at once: straight to ntfy from here, and into Gates HQ's own push_queue
+// only if ntfy doesn't take it (then the Mac relay and the 10-minute job carry it, as before). Until now Gates HQ 2
+// could only put it in the queue, so with the Mac off it waited up to 10 minutes. Only a push's own fields pass, cut
+// to size; nothing else this worker does is reachable this way. Returns {ok, how: 'sent' | 'queued' | 'off'}.
+const PRIOS = new Set(['min', 'low', 'default', 'high', 'urgent', 'max']);
+export async function hqPush(env, p) {
+  p = p && typeof p === 'object' ? p : {};
+  const title = String(p.title || '').trim().slice(0, 200);
+  if (!title) return { ok: false, how: 'off', error: 'no title' };
+  const pr = String(p.priority || 'default').toLowerCase();
+  const click = /^https:\/\/[^\s]+$/.test(String(p.click || '')) ? String(p.click).slice(0, 500) : '';
+  const how = await push(hqEnv(env), { title, body: String(p.body || '').slice(0, 3000), priority: PRIOS.has(pr) ? pr : 'default', tags: String(p.tags || '').slice(0, 120), click, loud: p.loud === true });
+  return { ok: how !== 'off', how };
+}
+
 export class HqMac extends WorkerEntrypoint {
   async fetch(req) { return handOn(this.env, this.ctx, req, (await import('./index.js')).default); }
+  async push(p) { return hqPush(this.env, p); }
 }
