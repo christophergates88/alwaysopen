@@ -1,7 +1,8 @@
 // Max's test set runner (Dec 2026): about 30 test callers through promptfoo, scored pass or fail.
 //
 //   node tools/maxtests.mjs                 run on the live version, save the results on the site
-//   node tools/maxtests.mjs --gate          same, and exit 1 if a hard rule fails twice (the deploy uses this)
+//   node tools/maxtests.mjs --gate          same, and exit 3 if a hard rule fails twice (the deploy stops on 3 only;
+//                                           any other failure means the run itself didn't finish)
 //   MAX_VERSION=<id> node tools/maxtests.mjs --gate   run on a version still at 0% of traffic
 //   MAXTESTS_MOCK=1 node tools/maxtests.mjs --no-report   a dry run with fixed answers (no key, no cost)
 //
@@ -66,5 +67,5 @@ if (report) {
 }
 if (gate && hardFails.length) {
   console.log('::error::Max broke a hard rule on ' + hardFails.length + ' test caller(s), twice: ' + hardFails.map(r => r.id).join(', '));
-  process.exit(1);
+  process.exit(3);
 }

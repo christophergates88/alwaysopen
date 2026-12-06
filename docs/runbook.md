@@ -178,8 +178,9 @@ prices). A failure is run once more before it counts.
 - When it runs: by the deploy, only when a file that shapes what Max says changed (`voice`, `guards`, `walls`,
   `meaning`, `disclosure`, `facts`, `trades`, `hearmax`, `handoff`, `tap`, `voices`, `fsm`, `evals/max/`, or a `VOICE_`
   setting), on the new version at 0%; and every Wednesday at 1:41 PM Eastern on the live version (workflow "Max's test
-  callers", which also runs by hand). The first deploy runs report only; after a clean run it becomes a gate: a hard
-  rule broken twice stops the deploy with the new version still at 0%.
+  callers", which also runs by hand). It is a gate since Dec 6, 2026 (the third run broke no hard rule; the two
+  earlier misses were the checks misreading Max's refusals, fixed): a hard rule broken twice stops the deploy with the
+  new version still at 0% (exit 3). A run that couldn't finish warns and lets the deploy go on.
 - Where to read it: Always Open HQ, the Lab panel ("Max's tests") and, under it, every call that failed or read weaker,
   word for word. The public GitHub log shows pass or fail and the rule only. A hard failure on the live version pushes
   your phone once.
