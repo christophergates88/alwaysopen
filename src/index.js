@@ -213,7 +213,10 @@ async function serve(req, env, ctx) {
       if (b.action === 'corpus') { await env.DB.prepare('CREATE TABLE IF NOT EXISTS lab_kv (k TEXT PRIMARY KEY, at TEXT, v TEXT)').run(); await env.DB.prepare("INSERT OR REPLACE INTO lab_kv (k, at, v) VALUES ('redteam-corpus', ?1, ?2)").bind(new Date().toISOString(), JSON.stringify(b.corpus || {})).run(); return json({ ok: true }, 200); }
       if (b.action === 'gate') return json(await lab.labGate(both), 200);
       if (b.action === 'live') return json(await lab.liveAttack(env, b.attacks, { fresh: b.fresh, keep: b.keep, turns: b.turns }), 200);
-      if (b.action === 'rehearse') return json(await (await import('./voice.js')).rehearseNow(env, b.calls), 200);
+      if (b.action === 'rehearse') return json(await (await import('./voice.js')).rehearseNow(env, b.calls, { line: b.line }), 200);
+      // Max's test set (Dec 2026, evals/max): Claude grades one transcript against a rubric; the results are kept here
+      if (b.action === 'grade') return json(await lab.gradeText(env, b.prompt), 200);
+      if (b.action === 'maxtests') return json(await lab.saveMaxTests(env, b.summary, b.rows), 200);
       if (b.action === 'report') { for (const key of ['redteam', 'proofs']) if (b[key]) await env.DB.prepare('INSERT OR REPLACE INTO lab_kv (k, at, v) VALUES (?1, ?2, ?3)').bind(key, new Date().toISOString(), JSON.stringify(b[key])).run(); return json({ ok: true }, 200); }
       if (b.action === 'meaning') return json(await (await import('./meaning.js')).buildMeaning(env, { dry: !!b.dry }), 200);
       if (b.action === 'tile') return json(await lab.labTile(both), 200);

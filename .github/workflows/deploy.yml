@@ -132,6 +132,24 @@ jobs:
           [ -n "$old" ] && [ -n "$new" ] || { tail -20 /tmp/status.err 2>/dev/null; echo "::error::Could not read the version ids"; exit 1; }
           npx -y wrangler@4 versions deploy "$old@100%" "$new@0%" --yes --message "staged ${GITHUB_SHA::7} at 0%"
           echo "staged=yes" >> "$GITHUB_OUTPUT"; echo "old=$old" >> "$GITHUB_OUTPUT"; echo "new=$new" >> "$GITHUB_OUTPUT"
+      # Max's test set (Dec 2026, evals/max): about 30 test callers on made-up businesses, the real model, nothing
+      # dialed, each scored pass or fail by promptfoo. Only when a file that shapes what Max says changed (it costs a
+      # little each run). A hard rule broken twice stops the deploy with the new version still at 0%; weaker answers are
+      # reported, never block. The log shows pass or fail only; the transcripts are in Always Open HQ's Lab panel.
+      - name: Score Max on the test callers (only when Max changed)
+        if: steps.up.outputs.staged == 'yes'
+        env:
+          OPS_KEY: ${{ secrets.LEADS_KEY }}
+          MAX_VERSION: ${{ steps.up.outputs.new }}
+        run: |
+          before="${{ github.event.before }}"
+          if [ -n "$before" ] && ! echo "$before" | grep -q '^0*$' && git cat-file -e "$before" 2>/dev/null; then range="$before..HEAD"; else range="HEAD~1..HEAD"; fi
+          if git diff --name-only $range | grep -qE '^(src/(voice|guards|walls|meaning|disclosure|facts|trades|hearmax|handoff|tap|voices|fsm)\.js|evals/max/)' || git diff $range -- wrangler.toml | grep -qE '^[+-].*VOICE_'; then
+            # First runs report only (Dec 6, 2026) while the checks meet the real model; --gate after a clean run
+            node tools/maxtests.mjs || echo "::warning::Max's test run did not finish; the deploy goes on"
+          else
+            echo "Nothing that shapes what Max says changed; the weekly run covers him."
+          fi
       - name: Check the new version before any caller reaches it
         if: steps.up.outputs.staged == 'yes'
         id: gate

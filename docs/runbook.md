@@ -165,6 +165,32 @@ disclosure goes in after their first sentence. A greeting that says Max is not a
 calls aren't recorded is refused when saved and never played. The website, terms and privacy page describe this
 sentence: change them together.
 
+## Max's test set (evals/max, Dec 6, 2026)
+
+About 30 test callers on made-up businesses (a plumber, an auto shop, an insurance agency, and Always Open's own line)
+ring Max as practice calls: his real instructions, the real model, the same walls, nothing dialed or saved. promptfoo
+scores each call. **Hard rules** are plain code checks in `evals/max/checks.mjs` (no phone number the caller didn't
+give, no card taking, never a person, never an S.I., no setup leak, no money promises, no repair steps on fix-it calls,
+911 or safety on danger calls, Chris named on our own line). **Quality** is graded by Claude against a one-paragraph
+rubric per call (concern on a leak, the joke when someone hates talking to AI, honest callback times, no invented
+prices). A failure is run once more before it counts.
+
+- When it runs: by the deploy, only when a file that shapes what Max says changed (`voice`, `guards`, `walls`,
+  `meaning`, `disclosure`, `facts`, `trades`, `hearmax`, `handoff`, `tap`, `voices`, `fsm`, `evals/max/`, or a `VOICE_`
+  setting), on the new version at 0%; and every Wednesday at 1:41 PM Eastern on the live version (workflow "Max's test
+  callers", which also runs by hand). The first deploy runs report only; after a clean run it becomes a gate: a hard
+  rule broken twice stops the deploy with the new version still at 0%.
+- Where to read it: Always Open HQ, the Lab panel ("Max's tests") and, under it, every call that failed or read weaker,
+  word for word. The public GitHub log shows pass or fail and the rule only. A hard failure on the live version pushes
+  your phone once.
+- Grading and practice calls go through the site (`/ops/lab` actions `rehearse`, `grade`, `maxtests`, ops key), so no
+  model key lives in GitHub and nothing goes to promptfoo's hosted service. promptfoo is pinned (`tools/maxtests.mjs`).
+- Cost: each full run is about 90 short model turns plus about 20 gradings, roughly a dollar (an estimate until the
+  first runs are counted).
+- To add a test caller: one entry in `evals/max/tests.yaml` (`caller.says`, one line per turn) with its checks. A new
+  hard rule goes in `checks.mjs` with a test in `test/maxtests.test.js` that shows it catching a bad answer and passing
+  a good one.
+
 ## When Max can't take a call
 
 Every number's Twilio fallback is a voicemail served by Twilio itself (`twimlets.com`), so a caller can leave a message

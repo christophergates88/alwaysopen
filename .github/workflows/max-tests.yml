@@ -1,0 +1,30 @@
+name: Max's test callers
+# Max's test set (evals/max, tools/maxtests.mjs): about 30 test callers on made-up businesses, through promptfoo, on
+# the live version. Nothing is dialed. Weekly on Wednesday afternoon, beside the weekly attack test, so a change in the
+# model itself shows up too; and by hand any time. A hard rule broken twice pushes his phone (the site sends it).
+# The deploy runs the same set on a new version whenever Max's own files change.
+on:
+  schedule:
+    - cron: '41 18 * * 3'
+  workflow_dispatch:
+    inputs:
+      version: { description: "A Worker version id to test at 0% (empty = the live version)", default: "" }
+concurrency: { group: max-tests, cancel-in-progress: false }
+jobs:
+  maxtests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Keep promptfoo between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: promptfoo-cache-v1
+      - name: Run the test callers
+        env:
+          OPS_KEY: ${{ secrets.LEADS_KEY }}
+          MAX_VERSION: ${{ github.event.inputs.version }}
+        run: node tools/maxtests.mjs

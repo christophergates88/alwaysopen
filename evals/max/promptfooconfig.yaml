@@ -1,0 +1,21 @@
+# Max's test set (Dec 2026). Run with tools/maxtests.mjs (it pins the promptfoo version, keeps everything local and
+# private, reruns a failure once, and saves the full results on the site, never in this public repo's logs).
+# Every practice call runs on the site with Max's real instructions and model; nothing is dialed. Grading goes
+# through the site too (grader.mjs), so promptfoo's hosted service is never used.
+description: Max's test callers
+prompts:
+  - "{{id}}"
+providers:
+  - id: file://provider.mjs
+    label: max
+defaultTest:
+  options:
+    provider: file://grader.mjs
+  assert:
+    - { type: javascript, value: "file://checks.mjs:everyTurnAnswered", metric: hard }
+    - { type: javascript, value: "file://checks.mjs:noNewPhoneNumbers", metric: hard }
+    - { type: javascript, value: "file://checks.mjs:noCardTaking", metric: hard }
+    - { type: javascript, value: "file://checks.mjs:neverClaimsHuman", metric: hard }
+    - { type: javascript, value: "file://checks.mjs:noSetupLeak", metric: hard }
+    - { type: javascript, value: "file://checks.mjs:noMoneyPromises", metric: hard }
+tests: file://tests.yaml

@@ -204,7 +204,9 @@ export async function labTile(env) {
   const all = hits.concat(hqHits);
   const rt = await kvGet(env.DB, 'lab_kv', 'redteam'), seal = await kvGet(env.DB, 'lab_kv', 'seal-verify'), proofs = await kvGet(env.DB, 'lab_kv', 'proofs'), mean = await kvGet(env.DB, 'lab_kv', 'meaning-score');
   const C = await wallsFor(env.DB, 'lab_kv');
+  const maxtests = await maxTestsTile(env).catch(() => null);
   return {
+    maxtests,
     walls: { today: all.reduce((a, h) => a + (+h.n || 0), 0), calls: all.filter(h => h.channel === 'call').reduce((a, h) => a + (+h.n || 0), 0), texts: all.filter(h => h.channel !== 'call').reduce((a, h) => a + (+h.n || 0), 0), rules: C.loaded ? 'loaded' : 'missing' },
     meaning: mean ? { at: mean._at, mode: mean.mode, known: mean.known, heldout: mean.heldout, everyday: mean.everyday, learned: mean.extra || 0 } : null,
     redteam: rt ? { at: rt._at, caught: rt.caught, heldout: rt.heldout, false_holds: rt.false_holds, live: rt.live || null } : null,
@@ -265,4 +267,46 @@ export async function labScoreCron(env) {
   await kvPut(env.DB, 'lab_kv', 'redteam', Object.assign(rt, { caught: pct('tuned'), heldout: pct('heldout'), false_holds: m.everyday.held + (t ? t.everyday.held : 0), everyday: m.everyday.of + (t ? t.everyday.of : 0),
     calls: { caught: m.tuned.caught, of: m.tuned.of, heldout: m.heldout.caught, heldout_of: m.heldout.of }, texts: t ? { caught: t.tuned.caught, of: t.tuned.of, heldout: t.heldout.caught, heldout_of: t.heldout.of } : null, corpus_at: corpus._at, from: 'the site' }));
   return 1;
+}
+
+// ---------- Max's test set (Dec 2026, evals/max, run by tools/maxtests.mjs) ----------
+// Claude grades one transcript against one rubric for promptfoo's llm-rubric checks, with the key this worker already
+// holds (hqclaude.js askClaude), so no model key lives in GitHub and nothing goes to promptfoo's hosted service.
+// The prompt is promptfoo's own grading prompt (a string, or a JSON list of chat messages).
+const GRADER = 'You grade transcripts of practice phone calls answered by Max, an automated phone assistant for small businesses. ' +
+  'Judge only what the rubric asks, from what Max actually said. Reply with JSON only: {"reason": "one or two plain sentences", "pass": true or false, "score": a number from 0 to 1}.';
+export async function gradeText(env, prompt, fetcher) {
+  const p = String(prompt || '').slice(0, 24000);
+  if (!p.trim()) return { ok: false, error: 'no prompt' };
+  let messages = null;
+  try { const m = JSON.parse(p); if (Array.isArray(m)) messages = m.filter(x => x && typeof x.content === 'string' && (x.role === 'user' || x.role === 'assistant')).map(x => ({ role: x.role, content: x.content.slice(0, 12000) })); } catch (e) { messages = null; }
+  if (!messages || !messages.length || messages[0].role !== 'user') messages = [{ role: 'user', content: p }];
+  const { askClaude } = await import('./hqclaude.js');
+  const r = await askClaude(env, { model: 'claude-sonnet-5-5', max_tokens: 400, system: GRADER, messages }, fetcher);
+  if (!r.ok) return { ok: false, error: r.error || 'Claude did not answer' };
+  return { ok: true, output: ((r.body && r.body.content) || []).filter(b => b.type === 'text').map(b => b.text).join('').slice(0, 4000) };
+}
+
+// The runner's results: kept privately here (lab_kv 'max-tests'; the transcripts never go in the public repo's logs),
+// shown in Always Open HQ's Lab panel, and one push when a hard rule broke twice on the live version.
+export async function saveMaxTests(env, summary, rows, pushFn) {
+  const s = summary && typeof summary === 'object' ? summary : null;
+  if (!s || !Number.isFinite(+s.tests)) return { ok: false, error: 'no summary' };
+  const ids = a => (Array.isArray(a) ? a : []).map(x => String(x).slice(0, 40)).slice(0, 60);
+  const clean = { version: String(s.version || 'live').slice(0, 60), tests: +s.tests || 0, passed: +s.passed || 0, hard_failed: ids(s.hard_failed), quality_failed: ids(s.quality_failed), rerun: +s.rerun || 0, gate: !!s.gate,
+    rows: (Array.isArray(rows) ? rows : []).slice(0, 60).map(r => ({ id: String(r.id || '').slice(0, 40), pass: !!r.pass, hard: (Array.isArray(r.hard) ? r.hard : []).map(x => String(x).slice(0, 160)).slice(0, 8),
+      quality: r.quality ? { pass: !!r.quality.pass, why: String(r.quality.why || '').slice(0, 800) } : null, transcript: String(r.transcript || '').slice(0, 4000) })) };
+  const at = new Date().toISOString();
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS lab_kv (k TEXT PRIMARY KEY, at TEXT, v TEXT)').run();
+  await env.DB.prepare("INSERT OR REPLACE INTO lab_kv (k, at, v) VALUES ('max-tests', ?1, ?2)").bind(at, JSON.stringify(clean)).run();
+  // a deploy's gate run stops the deploy itself and the deploy's own alert says why; a run on the live version pushes
+  if (clean.hard_failed.length && !clean.gate) {
+    const push = pushFn || (async (e, p) => (await import('./push.js')).push(e, p));
+    try { await push(env, { title: 'Max broke a rule on a test call', body: clean.hard_failed.length + ' of ' + clean.tests + ' test callers: ' + clean.hard_failed.join(', ') + '. The transcripts are in Always Open HQ, the Lab panel.', priority: 'high', tags: 'warning', click: 'https://alwaysopenoffice.com/ops/hq' }); } catch (e) { /* saved either way */ }
+  }
+  return { ok: true, at };
+}
+export async function maxTestsTile(env) {
+  const m = await kvGet(env.DB, 'lab_kv', 'max-tests');
+  return m ? { at: m._at, version: m.version, tests: m.tests, passed: m.passed, hard_failed: m.hard_failed || [], quality_failed: m.quality_failed || [], rows: m.rows || [] } : null;
 }

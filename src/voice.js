@@ -3765,10 +3765,13 @@ const duelMsgs = msgs => msgs.slice(-24).map(m => ({ r: m.r, t: String(m.t || ''
 // instructions, the real model, the guards and the walls, on whichever version of the site handles the request (a new
 // version at 0% of traffic, reached with a version override, before any caller hears it). Nothing is dialed or saved.
 // calls: [{ id, turns: [caller lines] }], at most 6 calls of 6 turns.
-export async function rehearseNow(env, calls) {
+// opts.line (Dec 2026, Max's test set): a made-up business set up whole on Always Open's own line (rehearsalLine keeps
+// only REHEARSE_KEYS, each cut to one line), so the test callers can ring a plumber, a shop or an agency.
+export async function rehearseNow(env, calls, opts) {
   const line = await env.DB.prepare('SELECT * FROM voice_lines WHERE client_id = ?1 ORDER BY number LIMIT 1').bind(OWN_ID).first().catch(() => null);
   if (!line) return { ok: false, error: 'no line to rehearse on' };
-  const j = { calls: [] }, L = rehearsalLine(line, j), { opening, more } = rehearsalOpening(line, j, L);
+  const borrow = opts && opts.line && typeof opts.line === 'object' && typeof opts.line.business === 'string' && opts.line.business.trim() ? opts.line : null;
+  const j = borrow ? { calls: [], line: borrow } : { calls: [] }, L = rehearsalLine(line, j), { opening, more } = rehearsalOpening(line, j, L);
   L.heard2 = !!more;
   const renv = practiceEnv(env, j), out = [];
   for (const c of (calls || []).slice(0, 6)) {

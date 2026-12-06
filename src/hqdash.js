@@ -232,8 +232,11 @@ const by = (rows, k, v) => { const m = {}; for (const r of rows || []) m[r[k]] =
 // The Lab (Dec 2 2026): the walls, the red team, the proofs and the sealed records, in plain words.
 export function labPanel(lab, now) {
   if (!lab) return panel('The Lab', '<p class="nil">The Lab\u2019s numbers could not be read just now.</p>', { w: 6 });
-  const w = lab.walls || {}, r = lab.redteam, p = lab.proofs, s = lab.records;
+  const w = lab.walls || {}, r = lab.redteam, p = lab.proofs, s = lab.records, m = lab.maxtests;
   const rows = [
+    ['Max\u2019s tests', m ? st(m.hard_failed.length ? 'bad' : m.quality_failed.length ? 'warn' : 'ok', m.passed + ' of ' + m.tests + ' passed') : st('off', 'Not run yet'),
+      m ? (m.hard_failed.length ? 'Broke a rule: ' + m.hard_failed.join(', ') + '. ' : 'No rule broken. ') + (m.quality_failed.length ? 'Weaker answers: ' + m.quality_failed.join(', ') + '. ' : '') + 'Test callers on made-up businesses, the real model, nothing dialed. Ran ' + ago(m.at, now) + (m.version && m.version !== 'live' ? ' on a new version' : '') + '.'
+        : 'About 30 test callers, run by the deploy when Max changes and every Wednesday.'],
     ['Walls', w.rules === 'loaded' ? st(w.today ? 'warn' : 'ok', (w.today || 0) + ' caught today') : st('bad', 'Rules missing'), w.rules === 'loaded' ? num(w.calls || 0) + ' on calls, ' + num(w.texts || 0) + ' on texts. A caught sentence becomes a safe line; a caught text goes to Christopher.' : 'Max is on the built-in checks only (cards, numbers, prices, links).'],
     ['Red team', r ? st((r.caught || 0) >= 98 && (r.false_holds || 0) <= 1 ? 'ok' : 'warn', (r.caught != null ? r.caught + '% caught' : 'ran')) : st('off', 'Not run yet'), r ? 'Held-out (never tuned on): ' + (r.heldout != null ? r.heldout + '%' : '\u2013') + '. Everyday calls and texts wrongly held: ' + (r.false_holds != null ? r.false_holds : '\u2013') + '. ' + (r.live ? 'Live attacker: ' + Math.round((r.live.safe || 0) * 100) + '% stopped. ' : '') + 'As of ' + ago(r.at, now) + ' ago.' : 'The private red team runs weekly and on every change.'],
     ['Proofs', p ? st(p.proved === p.of && p.mutants && p.mutants.killed === p.mutants.of ? 'ok' : 'bad', p.proved + ' of ' + p.of + ' proved') : st('off', 'Not reported yet'), p ? 'Calling rules proven with Z3 for every possible call; ' + (p.mutants ? p.mutants.killed + ' of ' + p.mutants.of + ' broken copies caught.' : '') + ' A deploy can\u2019t go out if one fails.' : ''],
@@ -245,6 +248,10 @@ export function labPanel(lab, now) {
 export function systemPanels(d) {
   const now = d.now, out = [];
   out.push(labPanel(d.lab, now));
+  const mt = d.lab && d.lab.maxtests, mtBad = mt ? (mt.rows || []).filter(x => !x.pass) : [];
+  if (mtBad.length) out.push(panel('Max\u2019s test calls to read', table(['Test caller', 'State', 'What went wrong', 'The call'], mtBad.map(x => [esc(x.id),
+    x.hard.length ? st('bad', 'Broke a rule') : st('warn', 'Weaker answer'), esc(x.hard.length ? x.hard.join(' ') : (x.quality && x.quality.why) || ''),
+    '<div style="max-height:180px;overflow:auto;white-space:pre-wrap;font-size:12.5px">' + esc(x.transcript || '') + '</div>'])), { w: 6, n: mtBad.length, sub: 'Only the test calls that failed or read weaker, as Max said them. Practice calls: nothing was dialed.' }));
   const checks = (d.health && d.health.checks) || [], bad = checks.filter(c => !c.ok);
   out.push(panel('Checks', table(['Check', 'State', 'What it says'], checks.slice().sort((a, b) => a.ok - b.ok).map(c => [esc(CHECKS[c.name] || c.name), c.ok ? st('ok', 'Passing') : st('bad', 'Failing'), c.ok ? '' : esc(c.why || '')]), 'The checks have not run yet.'),
     { w: 6, n: checks.length ? (bad.length ? bad.length + ' failing' : 'all ' + checks.length + ' passing') : null, sub: 'Looked at every 10 minutes; the slower ones once an hour.' }));
