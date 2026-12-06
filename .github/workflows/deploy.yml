@@ -25,7 +25,9 @@ jobs:
       - name: Prove the calling rules (Z3) and check the proof certificate matches these exact files
         run: |
           npm i --no-save --no-audit --no-fund z3-solver@4.16.0
-          node proofs/prove.mjs --ci
+          # Z3's WebAssembly build sometimes stops itself mid-proof ("ASSERTION VIOLATION ... ast.cpp", Dec 6 2026, two
+          # of four deploys): proved once more. A rule that really fails fails both times, so the gate holds.
+          node proofs/prove.mjs --ci || { echo "::warning::Z3 stopped mid-proof; proving once more"; node proofs/prove.mjs --ci; }
       - name: Scan for secrets (gitleaks, free)
         run: |
           curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz | tar -xz gitleaks
