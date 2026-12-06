@@ -585,6 +585,15 @@ export class CallRoom extends DurableObject {
   }
 
   async load() { return (await this.ctx.storage.get('s')) || null; }
+  // Every Claude request this call made, added up in the room's own storage (key 'u'), one at a time so none is lost;
+  // the write-up reads it (callcost.js prices it). Kept apart from the call's state so counting never races a turn.
+  meter() { return u => { this.uChain = (this.uChain || Promise.resolve()).then(() => this.addUsage(u)).catch(() => {}); }; }
+  async addUsage(u) {
+    const t = (await this.ctx.storage.get('u')) || { in: 0, out: 0, cr: 0, cw: 0, n: 0, cut: 0, model: '' };
+    t.in += +u.in || 0; t.out += +u.out || 0; t.cr += +u.cr || 0; t.cw += +u.cw || 0; t.n += 1; if (u.cut) t.cut += 1;
+    if (u.model && !/^@cf\//.test(u.model)) t.model = u.model;
+    await this.ctx.storage.put('u', t);
+  }
   // What the caller first said that has some substance (four words or more), for the owner's whisper on a transfer.
   async brief() {
     const s = await this.load();
@@ -932,7 +941,7 @@ export class CallRoom extends DurableObject {
     const chat = toChat(s.msgs.concat([{ r: 'u', t: p.text }]));
     const sys = promptFor(s, Date.now() - s.started > WRAP_MS), extra = turnNote(heard, s.msgs) + (s.mode === 'interview' ? '' : callerNotes(s, p.text));
     const sp = { norm: p.norm, text: p.text, lead, skip, n: s.msgs.length, sys, chat: JSON.stringify(chat), extra, toks: [], sink: null, done: false, at: Date.now(), ctl: new AbortController() };
-    sp.promise = brain(this.env, sys, chat, t => { if (sp.sink) sp.sink(t); else sp.toks.push(t); }, 200, extra, sp.ctl.signal)
+    sp.promise = brain(this.env, sys, chat, t => { if (sp.sink) sp.sink(t); else sp.toks.push(t); }, 200, extra, sp.ctl.signal, this.meter())
       .then(r => { sp.done = true; return r; }, e => { sp.done = true; if (e && e.timeout) sp.timedOut = true; return null; });
     this.spec = sp; p.specs += 1;
     this.mark('Q', p.n);
@@ -1162,7 +1171,7 @@ export class CallRoom extends DurableObject {
     if (win.length) { mine.walls.push({ i: s.msgs.length - 1, in: win }); this.mark('W', 'in:' + win.join(',')); this.wallCount(win.map(x => 'in_' + x)); }
     const extra = turnNote(heardNow, s.msgs, s.line) + (s.mode === 'interview' ? '' : callerNotes(s, said)) + wallNote(win);
     if (spec && (spec.sys !== sys || spec.chat !== JSON.stringify(chat) || spec.extra !== extra)) { this.dropSpec(); spec = null; }
-    const ask = async x => { mine.ctl = new AbortController(); try { return await brain(this.env, sys, chat, onTok, 200, x, mine.ctl.signal); } catch (e) { if (e && e.timeout) mine.timedOut = true; return null; } };
+    const ask = async x => { mine.ctl = new AbortController(); try { return await brain(this.env, sys, chat, onTok, 200, x, mine.ctl.signal, this.meter()); } catch (e) { if (e && e.timeout) mine.timedOut = true; return null; } };
     let r, r2 = null;
     const fixed = s.lang === 'es-US' || s.mode === 'interview' ? '' : fixedReply(s.line, lead, s.msgs);
     if (fixed) {
@@ -1569,8 +1578,9 @@ export class CallRoom extends DurableObject {
       if (s && timed(s) && this.tl && this.tl.length) await vlog(this.env, 'timeline', JSON.stringify({ sid, tl: this.tl }), 30000);
       // Brief 6, Part 4: how it sounded (gaps) and the eight tells, counted, for every test call
       if (s && timed(s)) { try { const C = await import('./callcheck.js'); await vlog(this.env, 'callcheck', JSON.stringify({ sid, gaps: C.gapsOf(this.tl || []), tells: C.tellsOf(s.msgs), features: (s.line && s.line.features) || [] }), 8000); } catch (e) { /* a check, never the call */ } }
-      let ok;
-      try { ok = await writeUp(this.env, sid, s, why === 'closed' || why === 'status' ? 'ended' : why); } catch (e) {
+      let ok, su = s;
+      try { await this.uChain; const u = await this.ctx.storage.get('u'); if (u && u.n && s) su = Object.assign({}, s, { usage: u }); } catch (e) { su = s; }
+      try { ok = await writeUp(this.env, sid, su, why === 'closed' || why === 'status' ? 'ended' : why); } catch (e) {
         await vlog(this.env, 'writeup-error', JSON.stringify({ sid, why, error: String((e && e.message) || e).slice(0, 300) }));
         throw e;
       }
@@ -1657,9 +1667,13 @@ async function writeUp(env, sid, s, why) {
   let orOut = false;
   if (heard && !call.test && call.caller) { try { orOut = await (await import('./outreach.js')).inboundOptOut(env, call.caller, msgs.filter(x => x.r === 'u').map(x => x.t).join(' '), call.client_id); } catch (e) { orOut = false; } }
   let note = null, aiIn = (s && s.aiIn) || 0, aiOut = (s && s.aiOut) || 0, model = (s && s.model) || '';
+  // The room's count of every request (talked-over turns and dropped drafts too) when it has one; cached input apart.
+  const led = s && s.usage && s.usage.n ? s.usage : null;
+  let aiCr = 0, aiCw = 0;
+  if (led) { aiIn = led.in; aiOut = led.out; aiCr = led.cr; aiCw = led.cw; model = model || led.model; }
   if (heard && s && s.robo && !s.urgent) note = { name: '', callback: '', reason: 'Robocall or sales call', details: '', when: '', urgent: false, spam: true, summary: 'A robocall or sales call. Max ended it.' };
   else if (heard) {
-    try { const r = await summarize(env, line, msgs, call.caller); if (r) { note = r.note; aiIn += r.inTok; aiOut += r.outTok; model = model || r.model; } } catch (e) { note = null; }
+    try { const r = await summarize(env, line, msgs, call.caller); if (r) { note = r.note; aiIn += r.inTok; aiOut += r.outTok; aiCr += r.cacheRead || 0; aiCw += r.cacheWrite || 0; model = model || r.model; } } catch (e) { note = null; }
     if (!note) note = { name: '', callback: '', reason: 'Left a message', details: msgs.filter(x => x.r === 'u').map(x => x.t).join(' ').slice(0, 300), when: '', urgent: false, spam: false, summary: 'They left a message. Read what they said below.' };
   }
   if (note && s && s.booked) note.when = (s.booked.ok ? (s.booked.held ? 'Penciled in, please confirm with them: ' : 'Booked: ') : (s.booked.taken ? 'They picked a time someone else just took, please call them: ' : 'Tried to book (did not save, please confirm): ')) + s.booked.at;
@@ -1686,6 +1700,8 @@ async function writeUp(env, sid, s, why) {
   await env.DB.prepare('UPDATE app_calls SET transferred = CASE WHEN transferred = 2 THEN 0 ELSE transferred END, caller_name = ?1, reason = ?2, details = ?3, wants = ?4, callback = ?5, urgency = ?6, summary = ?7, transcript = ?8, lang = ?9, turns = ?10, relay_seconds = ?11, ai_in = ?12, ai_out = ?13, ai_model = ?14, outcome = ?15, notified = 1, hq_synced = 0 WHERE id = ?16')
     .bind((note && note.name) || call.caller_name || '', (note && note.reason) || '', (note && note.details) || '', (note && note.when) || '', callback, note && note.urgent ? 'urgent' : 'normal',
       summary, transcript, (s && s.lang) || 'en-US', heard, relay, aiIn, aiOut, model, outcome, sid).run();
+  // cached input apart, and whether every request was counted (ai_exact): callcost.js prices it exactly, else as a ceiling
+  try { const C = await import('./aicols.js'); await C.callCostCols(env); await env.DB.prepare('UPDATE app_calls SET ai_cache_read = ?1, ai_cache_write = ?2, ai_exact = ?3 WHERE id = ?4').bind(aiCr, aiCw, led ? 1 : 0, sid).run(); } catch (e) { /* the call's note is already saved */ }
   env.DB.prepare('DELETE FROM call_live WHERE id = ?1').bind(sid).run().catch(() => {});
   // Grade the call (counts and yes/no flags only); a call that went wrong is queued as a rehearsal from the caller's own lines.
   if (!call.test && !(s && s.voicemail)) {
@@ -2356,13 +2372,13 @@ async function summarize(env, line, msgs, caller) {
   return {
     note: Object.assign({ name: s(j.name, 60), callback: E164.test(cb) ? cb : '', reason: s(j.reason, 80), details: s(j.details, 400), when: s(j.when, 80), urgent: j.urgent === true, spam: j.spam === true, summary: s(j.summary, 400) || 'They left a message.', booked: s(j.booked, 4), lost: s(j.lost, 20), lostNote: s(j.lost_note, 120), callbackWanted: j.callback_wanted === true, callbackAt: s(j.callback_at, 20), misheard: j.misheard === true, askedTwice: j.asked_twice === true, offeredTime: j.offered_time === true, askedPerson: j.asked_person === true, upset: j.upset === true, nextStep: j.next_step === true, wrongNumber: j.wrong_number === true },
       own ? { business: s(j.business, 80), kind: s(j.kind, 60), town: s(j.town, 60), plan: s(j.plan, 40), auditText: j.audit_text === true } : {}),
-    inTok: r.inTok, outTok: r.outTok, model: r.model
+    inTok: r.inTok, outTok: r.outTok, cacheRead: r.cacheRead || 0, cacheWrite: r.cacheWrite || 0, model: r.model
   };
 }
 
 // One AI call. Streams text to onText when given, and always returns the whole text and token counts.
 // A signal lets the call drop an answer it no longer wants (the caller said more); that is never treated as Claude failing.
-export async function brain(env, system, messages, onText, maxTokens, extra, signal) {
+export async function brain(env, system, messages, onText, maxTokens, extra, signal, meter) {
   if (env.ANTHROPIC_API_KEY && !(env.AI && await backupForced(env))) {
     // If Claude is down or the key stops working, the free Cloudflare model answers instead, as long as nothing was said yet.
     // Claude saying nothing for FIRST_TOKEN_MS counts as down for this turn (a stalled request would otherwise leave the
@@ -2379,7 +2395,7 @@ export async function brain(env, system, messages, onText, maxTokens, extra, sig
     });
     late.catch(() => {});
     const cb = onText ? t => { if (!said) { said = true; clearTimeout(timer); } onText(t); } : null;
-    try { return await Promise.race([claude(env, system, messages, cb, maxTokens, extra, ctl.signal), late]); } catch (e) {
+    try { return await Promise.race([claude(env, system, messages, cb, maxTokens, extra, ctl.signal, meter), late]); } catch (e) {
       if (e && e.timeout) await vlog(env, 'claude-timeout', String(e.message || e));
       if (!env.AI || said || (signal && signal.aborted)) throw e;
       // Tell Chris at most once an hour, so a dead key or empty credits gets noticed.
@@ -2392,11 +2408,15 @@ export async function brain(env, system, messages, onText, maxTokens, extra, sig
   if (signal && signal.aborted) throw new Error('Dropped');
   // The backup is the same receptionist having a slow moment, not a second voice: the same instructions and examples,
   // one short sentence, nothing new promised.
-  if (env.AI) return workersAi(env, (extra ? system + '\n\n' + extra : system) + (onText ? BACKUP_NOTE : ''), messages, onText, onText ? Math.min(maxTokens || 90, 90) : maxTokens);
+  if (env.AI) return workersAi(env, (extra ? system + '\n\n' + extra : system) + (onText ? BACKUP_NOTE : ''), messages, onText, onText ? Math.min(maxTokens || 90, 90) : maxTokens, meter);
   throw new Error('No AI is set up');
 }
 
-async function claude(env, system, messages, onText, maxTokens, extra, signal) {
+// What one Claude request used, for the call's record (callcost.js): every request is counted once, the ones a caller
+// talked over and the drafts thrown away included, with cached input apart (it costs a fraction). Never throws.
+function metered(meter, u) { if (meter) { try { meter(u); } catch (e) { /* the call never waits on the count */ } } }
+
+async function claude(env, system, messages, onText, maxTokens, extra, signal, meter) {
   const model = env.VOICE_MODEL || CLAUDE_MODEL;
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -2412,19 +2432,30 @@ async function claude(env, system, messages, onText, maxTokens, extra, signal) {
   if (!onText) {
     const j = await r.json();
     const u = j.usage || {};
-    return { text: (j.content || []).map(c => c.text || '').join(''), inTok: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), outTok: u.output_tokens || 0, model: j.model || model, stop: j.stop_reason || '' };
+    const cacheRead = u.cache_read_input_tokens || 0, cacheWrite = u.cache_creation_input_tokens || 0;
+    const out = { text: (j.content || []).map(c => c.text || '').join(''), inTok: (u.input_tokens || 0) + cacheRead + cacheWrite, outTok: u.output_tokens || 0, cacheRead, cacheWrite, model: j.model || model, stop: j.stop_reason || '' };
+    metered(meter, { in: out.inTok, out: out.outTok, cr: cacheRead, cw: cacheWrite, model: out.model });
+    return out;
   }
-  let text = '', inTok = 0, outTok = 0, used = model, stop = '';
-  await sse(r.body, data => {
-    let e; try { e = JSON.parse(data); } catch (x) { return; }
-    if (e.type === 'message_start') { const u = (e.message && e.message.usage) || {}; inTok = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0); used = (e.message && e.message.model) || used; }
-    else if (e.type === 'content_block_delta' && e.delta && e.delta.type === 'text_delta') { text += e.delta.text; onText(e.delta.text); }
-    else if (e.type === 'message_delta') { if (e.usage) outTok = e.usage.output_tokens || outTok; if (e.delta && e.delta.stop_reason) stop = e.delta.stop_reason; }
-  });
-  return { text, inTok, outTok, model: used, stop };
+  let text = '', inTok = 0, outTok = 0, cacheRead = 0, cacheWrite = 0, used = model, stop = '', started = false;
+  try {
+    await sse(r.body, data => {
+      let e; try { e = JSON.parse(data); } catch (x) { return; }
+      if (e.type === 'message_start') { const u = (e.message && e.message.usage) || {}; cacheRead = u.cache_read_input_tokens || 0; cacheWrite = u.cache_creation_input_tokens || 0; inTok = (u.input_tokens || 0) + cacheRead + cacheWrite; used = (e.message && e.message.model) || used; started = true; }
+      else if (e.type === 'content_block_delta' && e.delta && e.delta.type === 'text_delta') { text += e.delta.text; onText(e.delta.text); }
+      else if (e.type === 'message_delta') { if (e.usage) outTok = e.usage.output_tokens || outTok; if (e.delta && e.delta.stop_reason) stop = e.delta.stop_reason; }
+    });
+  } catch (e) {
+    // cut off (the caller talked over it, or a draft was dropped): the input was read and is billed; the words so far
+    // are counted at about four characters a token
+    if (started) metered(meter, { in: inTok, out: outTok || Math.ceil(text.length / 4), cr: cacheRead, cw: cacheWrite, model: used, cut: true });
+    throw e;
+  }
+  metered(meter, { in: inTok, out: outTok, cr: cacheRead, cw: cacheWrite, model: used });
+  return { text, inTok, outTok, cacheRead, cacheWrite, model: used, stop };
 }
 
-async function workersAi(env, system, messages, onText, maxTokens) {
+async function workersAi(env, system, messages, onText, maxTokens, meter) {
   const model = env.VOICE_CF_MODEL || CF_MODEL;
   const all = [{ role: 'system', content: system }].concat(messages);
   const est = Math.ceil(all.reduce((a, m) => a + String(m.content).length, 0) / 4);
@@ -2434,7 +2465,9 @@ async function workersAi(env, system, messages, onText, maxTokens) {
     const raw = j && j.response != null ? j.response : (ch && ch.message ? ch.message.content : '');
     const text = typeof raw === 'string' ? raw : JSON.stringify(raw || '');
     const u = (j && j.usage) || {};
-    return { text, inTok: u.prompt_tokens || est, outTok: u.completion_tokens || Math.ceil(text.length / 4), model };
+    const out = { text, inTok: u.prompt_tokens || est, outTok: u.completion_tokens || Math.ceil(text.length / 4), model };
+    metered(meter, { in: out.inTok, out: out.outTok, cr: 0, cw: 0, model });
+    return out;
   }
   const stream = await env.AI.run(model, { messages: all, max_tokens: maxTokens || 220, temperature: 0.4, stream: true });
   let text = '', usage = null;
@@ -2447,7 +2480,9 @@ async function workersAi(env, system, messages, onText, maxTokens) {
     if (piece != null && piece !== '') { const t = String(piece); text += t; onText(t); }
     if (e.usage) usage = e.usage;
   });
-  return { text, inTok: (usage && usage.prompt_tokens) || est, outTok: (usage && usage.completion_tokens) || Math.ceil(text.length / 4), model };
+  const out = { text, inTok: (usage && usage.prompt_tokens) || est, outTok: (usage && usage.completion_tokens) || Math.ceil(text.length / 4), model };
+  metered(meter, { in: out.inTok, out: out.outTok, cr: 0, cw: 0, model });
+  return out;
 }
 
 async function sse(body, onData) {

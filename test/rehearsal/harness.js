@@ -79,6 +79,7 @@ export class World {
     this.sessions = new Map();
     this.aiScript = [];     // what the AI answers, in order, for streamed call replies
     this.aiNote = null;     // the call note JSON the AI writes when a call ends
+    this.aiUsage = null;    // extra usage on streamed replies (e.g. { cache_read_input_tokens: 9000 }), to check the call's cost record
     this.places = { places: [] };
     this.fail = {};         // switches: { twilioBuy: true, stripeCheckout: true, ... }
     this.n = 0;
@@ -88,10 +89,10 @@ export class World {
 
 const json = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { 'content-type': 'application/json' } });
 
-function sseBody(text, model) {
+function sseBody(text, model, usage) {
   const enc = new TextEncoder();
   const parts = [];
-  parts.push('event: message_start\ndata: ' + JSON.stringify({ type: 'message_start', message: { model: model || 'claude-haiku-5-5', usage: { input_tokens: 400, cache_read_input_tokens: 0 } } }) + '\n\n');
+  parts.push('event: message_start\ndata: ' + JSON.stringify({ type: 'message_start', message: { model: model || 'claude-haiku-5-5', usage: Object.assign({ input_tokens: 400, cache_read_input_tokens: 0 }, usage || {}) } }) + '\n\n');
   // a few words at a time, like a real stream
   const words = text.match(/\S+\s*/g) || [text];
   for (let i = 0; i < words.length; i += 3) parts.push('event: content_block_delta\ndata: ' + JSON.stringify({ type: 'content_block_delta', delta: { type: 'text_delta', text: words.slice(i, i + 3).join('') } }) + '\n\n');
@@ -207,7 +208,7 @@ export function installFetch(world, env) {
       if (world.aiDelayMs) await new Promise(res => realSetTimeout(res, world.aiDelayMs));
       const next = world.aiScript.length > 1 ? world.aiScript.shift() : (world.aiScript[0] || 'Okay, got it.');
       const text = typeof next === 'function' ? next(b) : next;
-      return new Response(sseBody(text, b.model), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      return new Response(sseBody(text, b.model, world.aiUsage), { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }
 
     // ---- Google Places (the first-look audit) ----

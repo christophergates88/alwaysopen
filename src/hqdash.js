@@ -378,13 +378,16 @@ export function costPanels(c, now) {
   const per = panel('What calls cost, 30 days', table(['Line', ['Real calls', 'r'], ['Minutes', 'r'], ['Claude', 'r'], ['Phone', 'r'], ['A call', 'r'], ['Test calls', 'r'], ['Tests cost', 'r']],
     lines.map(l => [name(l), num(l.real.calls), num(l.real.minutes), cents(l.real.ai), cents(l.real.phone), l.real.calls ? cents(l.real.perCall) : '–', num(l.test.calls), cents(l.test.total)]),
     'No calls in the last 30 days.'), { id: 'look-callcost', n: cents(c.realTotal) + ' real, ' + cents(c.testTotal) + ' tests',
-    sub: 'Estimates from what Max keeps on every call: Claude at list price for the model each call used (prices checked ' + c.checked + '; cached input counted at full price, so this is the most it could be) and the phone by the minute. Test calls are the 4 AM check and calls from your own numbers.' });
+    sub: 'From what Max keeps on every call: Claude at list price for the model each call used (prices checked ' + c.checked + '), cached input at its own lower price, and the phone by the minute. ' +
+      (c.calls ? (c.exact === c.calls ? 'Every call here is counted exactly. ' : num(c.exact) + ' of ' + num(c.calls) + ' calls are counted exactly; older ones are the most they could have cost. ') : '') +
+      'Test calls are the 4 AM check and calls from your own numbers.' });
   const step = x => '<li><b>' + esc(x.who) + ':</b> ' + esc(x.text) + '</li>';
   const one = k => {
     const marks = [k.test ? 'test' : '', k.transferred ? 'put through' : '', k.booked ? 'booked' : '', k.hard ? 'hard mistake' : ''].filter(Boolean);
     const facts = [k.turns + (k.turns === 1 ? ' turn' : ' turns'), k.firstWordMs ? 'first word ' + (k.firstWordMs / 1000).toFixed(1) + ' s' : '', k.slowestMs ? 'slowest answer ' + (k.slowestMs / 1000).toFixed(1) + ' s' : '',
-      num(k.aiIn) + ' tokens in, ' + num(k.aiOut) + ' out' + (k.model ? ' on ' + k.model.replace('claude-', '') : ''), 'Claude ' + cents(k.cost.ai) + ', phone ' + cents(k.cost.phone)].filter(Boolean);
-    return '<details class="cl"><summary><b>' + esc(stamp(k.at, now)) + '</b> · ' + name(k) + ' · ' + esc(CALL_END[k.outcome] || k.outcome || 'Ended') + ' · ' + mmss(k.seconds) + ' · ' + cents(k.cost.total) +
+      num(k.aiIn) + ' tokens in' + (k.cacheRead || k.cacheWrite ? ' (' + num(k.cacheRead) + ' from the cache)' : '') + ', ' + num(k.aiOut) + ' out' + (k.model ? ' on ' + k.model.replace('claude-', '') : ''),
+      'Claude ' + cents(k.cost.ai) + ', phone ' + cents(k.cost.phone) + (k.exact ? '' : ' (at most: counted before Dec 6)')].filter(Boolean);
+    return '<details class="cl"><summary><b>' + esc(stamp(k.at, now)) + '</b> · ' + name(k) + ' · ' + esc(CALL_END[k.outcome] || k.outcome || 'Ended') + ' · ' + mmss(k.seconds) + ' · ' + (k.exact || !k.aiIn ? '' : 'up to ') + cents(k.cost.total) +
       (marks.length ? ' <span class="mu">(' + esc(marks.join(', ')) + ')</span>' : '') + '</summary><p class="ps">' + esc(facts.join(' · ')) + '</p>' +
       (k.steps.length ? '<ol class="trn">' + k.steps.map(step).join('') + '</ol>' : '<p class="nil">No words were kept for this call.</p>') + '</details>';
   };

@@ -584,6 +584,10 @@ cost per line over 30 days (real and test calls apart, Claude and the phone apar
 12 calls, each one opening to every turn, how fast Max answered (from the call's grade), the tokens and what it cost.
 It reads only what Max already keeps on every call (`app_calls`, `call_grades`); nothing new is recorded and nothing
 leaves Always Open. Claude is priced per model at list price (`MODEL_RATES`, checked Dec 6, 2026; a model not listed is
-priced as Sonnet, never as free); Max counts cached input with the rest, so the figure is the most a call could have
-cost. The sample business's calls are made up and are left out. The Numbers page now prices Claude at Sonnet 5.5's
+priced as Sonnet, never as free). Since Dec 6, 2026 the call's room counts every Claude request it makes, in its own
+storage (key `u`, `meter()` / `addUsage()` in `src/voice.js`): the replies the caller heard, the ones talked over, the
+drafts thrown away and the note, with cached input apart (`ai_cache_read`, `ai_cache_write`, `ai_exact = 1`; columns
+added by `src/aicols.js`). Those calls are priced exactly, cache hits at their own price. Older calls kept cached input
+with the rest and show as "up to" (the most they could have cost). The sample business's calls are made up and are
+left out. The Numbers page now prices Claude at Sonnet 5.5's
 $2 and $10 a million tokens (it used Haiku 4.5's $1 and $5, half the real cost).

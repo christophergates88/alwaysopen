@@ -14,7 +14,7 @@ const MAX_CENTS = FACT_MAX.moreCents;   // facts.js (300 more Max minutes)
 // Usage rates for the per-client estimate. Twilio's real total comes from its balance; these only split it fairly
 // and show the shape. Change them here if the bills say otherwise.
 // Claude at Sonnet 5.5's list price (what Max runs; checked Dec 6 2026 on Anthropic's pricing page). It was Haiku 4.5's $1 and $5, half the real cost.
-export const RATES = { voicePerMin: 0.08, perText: 0.011, numberPerMonth: 1.15, claudeInPerM: 2, claudeOutPerM: 10 };
+export const RATES = { voicePerMin: 0.08, perText: 0.011, numberPerMonth: 1.15, claudeInPerM: 2, claudeOutPerM: 10, claudeCacheReadPerM: 0.1, claudeCacheWritePerM: 2.5 };
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = n => (n < 0 ? '−$' : '$') + Math.abs(Math.round(+n || 0)).toLocaleString('en-US');
@@ -46,8 +46,10 @@ export function mrrOf(rows) {
 // Pure: what one client's usage is estimated to cost in a month.
 export function costOf(u, rates) {
   const r = rates || RATES;
+  // aiIn is all input, cached included; aiCr / aiCw are its cached parts (0 on calls counted before Dec 6, 2026)
+  const cr = +u.aiCr || 0, cw = +u.aiCw || 0, plain = Math.max(0, (+u.aiIn || 0) - cr - cw);
   return (+u.minutes || 0) * r.voicePerMin + (+u.texts || 0) * r.perText + (+u.numbers || 0) * r.numberPerMonth +
-    (+u.aiIn || 0) / 1e6 * r.claudeInPerM + (+u.aiOut || 0) / 1e6 * r.claudeOutPerM;
+    plain / 1e6 * r.claudeInPerM + cr / 1e6 * (r.claudeCacheReadPerM || 0) + cw / 1e6 * (r.claudeCacheWritePerM || 0) + (+u.aiOut || 0) / 1e6 * r.claudeOutPerM;
 }
 
 // Twilio money actually spent over a span, from the hourly balance readings (funding.js); top-ups are ignored.
@@ -95,7 +97,8 @@ export async function numbersState(env, now) {
   const tw = await all("SELECT at, value FROM funding_log WHERE service = 'twilio' AND at >= ?1 ORDER BY at", d30);
   const twilioSpent = spentFrom(tw);
   const twilioRate = burnPerDay(tw);
-  const usage = await all("SELECT client_id, COUNT(*) AS calls, COALESCE(SUM(seconds), 0) / 60.0 AS minutes, COALESCE(SUM(ai_in), 0) AS ai_in, COALESCE(SUM(ai_out), 0) AS ai_out FROM app_calls WHERE at >= ?1 AND test = 0 AND outcome NOT IN ('live', 'spam', 'limited') GROUP BY client_id", d30);
+  try { await (await import('./aicols.js')).callCostCols(env); } catch (e) { /* counted as before */ }
+  const usage = await all("SELECT client_id, COUNT(*) AS calls, COALESCE(SUM(seconds), 0) / 60.0 AS minutes, COALESCE(SUM(ai_in), 0) AS ai_in, COALESCE(SUM(ai_out), 0) AS ai_out, COALESCE(SUM(ai_cache_read), 0) AS ai_cr, COALESCE(SUM(ai_cache_write), 0) AS ai_cw FROM app_calls WHERE at >= ?1 AND test = 0 AND outcome NOT IN ('live', 'spam', 'limited') GROUP BY client_id", d30);
   const tx = await all("SELECT client_id, COUNT(*) AS n FROM sms_log WHERE at >= ?1 AND status NOT IN ('skipped', 'held') GROUP BY client_id", d30);
   const nums = await all('SELECT client_id, COUNT(*) AS n FROM voice_lines WHERE on_air = 1 GROUP BY client_id');
   const T = {}; for (const r of tx) T[r.client_id] = +r.n || 0;
@@ -104,14 +107,14 @@ export async function numbersState(env, now) {
   const perClient = real.filter(b => /^(active|trialing|past_due)$/.test(b.status || '')).map(b => {
     const u = U[b.client_id] || {};
     const rev = ((PLANS[b.plan] || PLANS.Starter).cents + (+b.max ? MAX_CENTS : 0)) / 100;
-    const use = { minutes: +u.minutes || 0, texts: T[b.client_id] || 0, numbers: N[b.client_id] || 0, aiIn: +u.ai_in || 0, aiOut: +u.ai_out || 0 };
+    const use = { minutes: +u.minutes || 0, texts: T[b.client_id] || 0, numbers: N[b.client_id] || 0, aiIn: +u.ai_in || 0, aiOut: +u.ai_out || 0, aiCr: +u.ai_cr || 0, aiCw: +u.ai_cw || 0 };
     const cost = costOf(use);
     return { client_id: b.client_id, business: b.business || b.client_id, plan: b.plan || 'Starter', revenue: rev, calls: +u.calls || 0, minutes: Math.round(use.minutes), texts: use.texts, cost, margin: rev - cost };
   }).sort((a, b) => a.margin - b.margin);
   const own = U['always-open'] || {};
-  const ownCost = costOf({ minutes: +own.minutes || 0, texts: T['always-open'] || 0, numbers: N['always-open'] || 0, aiIn: +own.ai_in || 0, aiOut: +own.ai_out || 0 });
+  const ownCost = costOf({ minutes: +own.minutes || 0, texts: T['always-open'] || 0, numbers: N['always-open'] || 0, aiIn: +own.ai_in || 0, aiOut: +own.ai_out || 0, aiCr: +own.ai_cr || 0, aiCw: +own.ai_cw || 0 });
   const estTotal = perClient.reduce((s, x) => s + x.cost, 0) + ownCost;
-  const claudeEst = Object.values(U).reduce((s, r) => s + (+r.ai_in || 0) / 1e6 * RATES.claudeInPerM + (+r.ai_out || 0) / 1e6 * RATES.claudeOutPerM, 0);
+  const claudeEst = Object.values(U).reduce((s, r) => s + costOf({ aiIn: r.ai_in, aiOut: r.ai_out, aiCr: r.ai_cr, aiCw: r.ai_cw }), 0);
   const costs = { twilio: twilioSpent, twilioPerDay: twilioRate, claude: claudeEst, estimated: estTotal, readings: tw.length };
   const monthlyCost = (twilioSpent || (estTotal - claudeEst)) + claudeEst;
   // Which signup months are still with us.
