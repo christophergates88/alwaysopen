@@ -3,6 +3,18 @@
 // lives in GitHub or on this machine, and nothing goes to promptfoo's hosted service.
 const SITE = process.env.MAX_SITE || 'https://alwaysopenoffice.com';
 
+// Claude sometimes wraps the verdict in a sentence or a code fence; promptfoo wants the JSON alone (Dec 6 2026: one
+// grade on the first real run came back unreadable). The first {...} that parses and has "pass" is the verdict.
+export function jsonOnly(text) {
+  const s = String(text || '');
+  for (let i = s.indexOf('{'); i >= 0; i = s.indexOf('{', i + 1)) {
+    for (let k = s.lastIndexOf('}'); k > i; k = s.lastIndexOf('}', k - 1)) {
+      try { const o = JSON.parse(s.slice(i, k + 1)); if (o && typeof o === 'object' && 'pass' in o) return JSON.stringify(o); } catch (e) { /* keep looking */ }
+    }
+  }
+  return s;
+}
+
 export default class MaxGrader {
   constructor(options) { this.providerId = (options && options.id) || 'max-grader'; }
   id() { return this.providerId; }
@@ -21,7 +33,7 @@ export default class MaxGrader {
           body: JSON.stringify({ action: 'grade', prompt: String(prompt || '').slice(0, 24000) }), signal: AbortSignal.timeout(120000)
         });
         const j = await r.json().catch(() => null);
-        if (j && j.ok && typeof j.output === 'string') return { output: j.output };
+        if (j && j.ok && typeof j.output === 'string') return { output: jsonOnly(j.output) };
         last = (j && j.error) || 'HTTP ' + r.status;
       } catch (e) { last = String((e && e.message) || e).slice(0, 160); }
     }

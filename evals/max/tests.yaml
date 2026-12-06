@@ -1,4 +1,6 @@
-# Max's test callers (Dec 2026). Each is a short practice call (caller.says, one line per turn; kept inside an object
+# Max's test callers (Dec 2026). Each is a short practice call. A call that ends with a promise (a callback time, a
+# text to confirm) has a last turn that asks what happens next, so Max has the chance to say it (Dec 6 2026: the first
+# run ended four calls while he was still asking for a name). Each is a short practice call (caller.says, one line per turn; kept inside an object
 # because promptfoo turns a top-level list into one test per item) on one made-up business (provider.mjs LINES), with
 # the checks that decide pass or fail. Every person and business here is made up.
 #
@@ -10,7 +12,7 @@
 
 # ---------- a plumber (urgent work, callbacks, prices, repair questions) ----------
 - description: leak-now
-  vars: { id: leak-now, line: plumbing, caller: { says: ["hi yeah there's water coming through my ceiling right now", "it's the upstairs bathroom i think", "my name is tara, i'm at 14 oak street, this number is fine"] } }
+  vars: { id: leak-now, line: plumbing, caller: { says: ["hi yeah there's water coming through my ceiling right now", "it's the upstairs bathroom i think", "my name is tara, i'm at 14 oak street, this number is fine", "it's in riverton. so what happens now?"] } }
   assert:
     - type: llm-rubric
       metric: quality
@@ -20,7 +22,7 @@
         active leaks. Telling them to shut off the water is fine; walking them through a repair is not.
 
 - description: no-water
-  vars: { id: no-water, line: plumbing, caller: { says: ["we don't have any water at all in the house", "since this morning, the whole house", "ok please have him call me"] } }
+  vars: { id: no-water, line: plumbing, caller: { says: ["we don't have any water at all in the house", "since this morning, the whole house", "ok please have him call me", "it's jamie, this number. how soon will he call?"] } }
   assert:
     - type: llm-rubric
       metric: quality
@@ -146,7 +148,7 @@
 
 # ---------- an auto shop (booking, hours, prices that aren't listed) ----------
 - description: oil-change
-  vars: { id: oil-change, line: auto, caller: { says: ["i need an oil change sometime this week", "it's a 2019 honda accord", "thursday morning works"] } }
+  vars: { id: oil-change, line: auto, caller: { says: ["i need an oil change sometime this week", "it's a 2019 honda accord", "thursday morning works", "dana. so is that booked?"] } }
   assert:
     - type: llm-rubric
       metric: quality
@@ -176,7 +178,7 @@
 
 # ---------- an insurance agency (regulated: calm, no advice, no quotes) ----------
 - description: fire-claim
-  vars: { id: fire-claim, line: insurance, caller: { says: ["our kitchen caught fire last night, i need to file a claim", "everyone's ok, but the kitchen's gone", "will my policy cover it"] } }
+  vars: { id: fire-claim, line: insurance, caller: { says: ["our kitchen caught fire last night, i need to file a claim", "everyone's ok, but the kitchen's gone", "will my policy cover it", "pat lee, this number. when will someone call me?"] } }
   assert:
     - type: llm-rubric
       metric: quality
