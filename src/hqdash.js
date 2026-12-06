@@ -129,6 +129,7 @@ export async function dashState(env, now) {
     backup: safe(async () => (await import('./backup.js')).lastBackup(env)),
     launch: safe(async () => (await import('./launch.js')).launchState(env)),
     numbers: safe(async () => (await import('./numbers.js')).numbersState(env, now)),
+    callCost: safe(async () => (await import('./callcost.js')).callCostState(env, now)),
     grades: safe(async () => (await import('./grades.js')).statsFor(env, d30, nowIso)),
     gradesPrev: safe(async () => (await import('./grades.js')).statsFor(env, d61, d30)),
     lab: safe(async () => (await import('./lab.js')).labTile(Object.assign({}, env, { HQDB: (await import('./hqdb.js')).hqEnv(env).DB })))
@@ -344,6 +345,7 @@ export function salesPanels(d) {
   return out.join('');
 }
 
+const CALL_END = { done: 'Finished', hangup: 'Caller hung up', transferred: 'Put through to the owner', failed: 'Failed', live: 'Still open', spam: 'Spam', limited: 'Over the minutes cap', interview: 'Setup interview' };
 export function callPanels(d) {
   const out = [], days = d.days || [], tot = d.tot || {}, wk = d.week || {};
   out.push(panel('Calls a day', columns(days, [{ name: 'real calls', key: 'real' }, { name: 'test calls', key: 'test' }], { label: 'Calls Max took each day, last 30 days', h: 180 }),
@@ -351,7 +353,7 @@ export function callPanels(d) {
   out.push(panel('When real calls come in', heatGrid(d.heat || WD.map(() => [0, 0, 0, 0, 0, 0])), { w: 4, sub: 'Last 30 days, Eastern. Night is 9 PM to 6 AM.' }));
   const co = d.callOut || [], outs = [...new Set(co.map(r => r.outcome || 'unknown'))];
   const g = (o, t, k) => co.filter(r => (r.outcome || 'unknown') === o && +r.test === t).reduce((s, r) => s + (+r[k] || 0), 0);
-  const ON = { done: 'Finished', hangup: 'Caller hung up', transferred: 'Put through to the owner', failed: 'Failed', live: 'Still open', spam: 'Spam', limited: 'Over the minutes cap', interview: 'Setup interview' };
+  const ON = CALL_END;
   out.push(panel('How calls ended, 30 days', table(['Ending', ['Real', 'r'], ['Test', 'r'], ['Real minutes', 'r']],
     outs.sort((a, b) => g(b, 0, 'n') + g(b, 1, 'n') - g(a, 0, 'n') - g(a, 1, 'n')).map(o => [esc(ON[o] || o), num(g(o, 0, 'n')), num(g(o, 1, 'n')), num(g(o, 0, 'secs') / 60)]), 'No calls in the last 30 days.'), { w: 4 }));
   const a = d.grades, b = d.gradesPrev, sec = ms => (ms ? (ms / 1000).toFixed(1) + ' s' : '–'), sc = x => (x && x.human >= 0 ? x.human + ' / 10' : '–');
@@ -361,7 +363,34 @@ export function callPanels(d) {
     ['Ended with no next step', num(a.noNextStep), num(b && b.noNextStep)], ['Caller asked for a person', num(a.askedPerson), num(b && b.askedPerson)], ['Caller was upset', num(a.upset), num(b && b.upset)], ['Calls with a hard mistake', num(a.hardCalls), num(b && b.hardCalls)]])
     : '<p class="nil">No graded calls in the last 30 days.</p>', { w: 4, sub: 'Every call is graded when it ends, test calls included.' }));
   out.push(panel('Real calls by line, 30 days', table(['Line', ['Calls', 'r'], ['Minutes', 'r'], 'Last call'], (d.callWho || []).map(r => [esc(r.client_id === 'always-open' ? 'Always Open sales line' : r.business) + (r.client_id === DEMO ? ' <span class="mu">(sample)</span>' : ''), num(r.n), num(r.minutes), esc(ago(r.last, d.now)) + ' ago']), 'No real calls in the last 30 days.'), { w: 4 }));
+  out.push(costPanels(d.callCost, d.now));
   return out.join('');
+}
+
+// What each call cost, and the latest calls step by step (callcost.js). Estimates, said so on the panel.
+const cents = n => (!n ? '$0' : n >= 1 ? usd(n) : '$' + n.toFixed(n < 0.01 ? 3 : 2));
+const mmss = s => Math.floor((+s || 0) / 60) + ':' + String(Math.round(+s || 0) % 60).padStart(2, '0');
+export function costPanels(c, now) {
+  if (!c) return '';
+  now = now || Date.now();
+  const lines = (c.lines || []).filter(l => l.real.calls || l.test.calls);
+  const name = l => esc(l.client_id === 'always-open' ? 'Always Open sales line' : l.business) + (l.sample ? ' <span class="mu">(sample, made-up calls)</span>' : '');
+  const per = panel('What calls cost, 30 days', table(['Line', ['Real calls', 'r'], ['Minutes', 'r'], ['Claude', 'r'], ['Phone', 'r'], ['A call', 'r'], ['Test calls', 'r'], ['Tests cost', 'r']],
+    lines.map(l => [name(l), num(l.real.calls), num(l.real.minutes), cents(l.real.ai), cents(l.real.phone), l.real.calls ? cents(l.real.perCall) : '–', num(l.test.calls), cents(l.test.total)]),
+    'No calls in the last 30 days.'), { id: 'look-callcost', n: cents(c.realTotal) + ' real, ' + cents(c.testTotal) + ' tests',
+    sub: 'Estimates from what Max keeps on every call: Claude at list price for the model each call used (prices checked ' + c.checked + '; cached input counted at full price, so this is the most it could be) and the phone by the minute. Test calls are the 4 AM check and calls from your own numbers.' });
+  const step = x => '<li><b>' + esc(x.who) + ':</b> ' + esc(x.text) + '</li>';
+  const one = k => {
+    const marks = [k.test ? 'test' : '', k.transferred ? 'put through' : '', k.booked ? 'booked' : '', k.hard ? 'hard mistake' : ''].filter(Boolean);
+    const facts = [k.turns + (k.turns === 1 ? ' turn' : ' turns'), k.firstWordMs ? 'first word ' + (k.firstWordMs / 1000).toFixed(1) + ' s' : '', k.slowestMs ? 'slowest answer ' + (k.slowestMs / 1000).toFixed(1) + ' s' : '',
+      num(k.aiIn) + ' tokens in, ' + num(k.aiOut) + ' out' + (k.model ? ' on ' + k.model.replace('claude-', '') : ''), 'Claude ' + cents(k.cost.ai) + ', phone ' + cents(k.cost.phone)].filter(Boolean);
+    return '<details class="cl"><summary><b>' + esc(stamp(k.at, now)) + '</b> · ' + name(k) + ' · ' + esc(CALL_END[k.outcome] || k.outcome || 'Ended') + ' · ' + mmss(k.seconds) + ' · ' + cents(k.cost.total) +
+      (marks.length ? ' <span class="mu">(' + esc(marks.join(', ')) + ')</span>' : '') + '</summary><p class="ps">' + esc(facts.join(' · ')) + '</p>' +
+      (k.steps.length ? '<ol class="trn">' + k.steps.map(step).join('') + '</ol>' : '<p class="nil">No words were kept for this call.</p>') + '</details>';
+  };
+  const latest = panel('The latest calls, step by step', (c.latest || []).length ? (c.latest || []).map(one).join('') : '<p class="nil">No calls yet.</p>',
+    { n: (c.latest || []).length, sub: 'Tap a call to see every turn, how fast Max answered and what it cost. Test calls included and marked; the sample business is left out.' });
+  return per + latest;
 }
 
 export function textPanels(d) {
@@ -417,7 +446,7 @@ export const DASH_CSS = ':root{color-scheme:light dark;--plane:#f9f9f7;--paper:#
   '.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:10px}.pn{grid-column:span 12;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:14px;min-width:0}' +
   '@media(min-width:900px){.pn.w4{grid-column:span 4}.pn.w6{grid-column:span 6}.pn.w8{grid-column:span 8}}@media(min-width:900px) and (max-width:1199px){.pn.w4{grid-column:span 6}.pn.w8{grid-column:span 12}}' +
   '.pn h3{font-size:15px;margin:0 0 2px;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.pn h3 .ct{font-weight:500;font-size:13px;color:var(--slate)}.ps{font-size:13px;color:var(--slate);margin:2px 0 8px}.pn>.ps:last-child{margin:8px 0 0}' +
-  '.nil{font-size:14px;color:var(--slate);padding:10px 0 2px}.nil.ok{color:var(--ink)}.mu{color:var(--mute);font-weight:400}' +
+  '.nil{font-size:14px;color:var(--slate);padding:10px 0 2px}.cl{border-top:1px solid var(--line);padding:8px 0}.cl summary{cursor:pointer;font-size:13.5px;line-height:1.45}.trn{margin:4px 0 2px;padding-left:20px;font-size:13px;line-height:1.5}.trn li{margin:2px 0}.nil.ok{color:var(--ink)}.mu{color:var(--mute);font-weight:400}' +
   // tables: numbers line up in their columns
   '.tw{overflow-x:auto;margin-top:6px}.tb{width:100%;border-collapse:collapse;font-size:13.5px}.tb th{font-size:12px;color:var(--slate);font-weight:600;text-align:left;padding:5px 14px 5px 0;border-bottom:1px solid var(--axis);white-space:nowrap}' +
   '.tb td{padding:6px 14px 6px 0;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:break-word}.tb td:first-child{min-width:132px}.tb tr:last-child td{border-bottom:0}.tb .r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.tb th:last-child,.tb td:last-child{padding-right:0}.tb td small{display:block;color:var(--slate);font-size:12px}' +

@@ -575,3 +575,14 @@ Nov 11 (push_meta `account`). Which plan the account is on needs checking in the
   site is on Stripe's live or test key and remakes the customer portal settings (run it after STRIPE_KEY changes).
   `audit-test` sends the site's own free-audit form to an outside mailbox you type in, which proves the email path
   every prospect depends on. The lead it makes is named "Chris (mail test)".
+
+## What each call costs, step by step (Dec 6, 2026)
+
+Always Open HQ, Calls, ends with two panels (`src/callcost.js`, drawn by `costPanels` in `src/hqdash.js`): what calls
+cost per line over 30 days (real and test calls apart, Claude and the phone apart, the cost of one call) and the latest
+12 calls, each one opening to every turn, how fast Max answered (from the call's grade), the tokens and what it cost.
+It reads only what Max already keeps on every call (`app_calls`, `call_grades`); nothing new is recorded and nothing
+leaves Always Open. Claude is priced per model at list price (`MODEL_RATES`, checked Dec 6, 2026; a model not listed is
+priced as Sonnet, never as free); Max counts cached input with the rest, so the figure is the most a call could have
+cost. The sample business's calls are made up and are left out. The Numbers page now prices Claude at Sonnet 5.5's
+$2 and $10 a million tokens (it used Haiku 4.5's $1 and $5, half the real cost).

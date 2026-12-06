@@ -13,7 +13,8 @@ const DAY = 864e5;
 const MAX_CENTS = FACT_MAX.moreCents;   // facts.js (300 more Max minutes)
 // Usage rates for the per-client estimate. Twilio's real total comes from its balance; these only split it fairly
 // and show the shape. Change them here if the bills say otherwise.
-export const RATES = { voicePerMin: 0.08, perText: 0.011, numberPerMonth: 1.15, claudeInPerM: 1, claudeOutPerM: 5 };
+// Claude at Sonnet 5.5's list price (what Max runs; checked Dec 6 2026 on Anthropic's pricing page). It was Haiku 4.5's $1 and $5, half the real cost.
+export const RATES = { voicePerMin: 0.08, perText: 0.011, numberPerMonth: 1.15, claudeInPerM: 2, claudeOutPerM: 10 };
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = n => (n < 0 ? '−$' : '$') + Math.abs(Math.round(+n || 0)).toLocaleString('en-US');
