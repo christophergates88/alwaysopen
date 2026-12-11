@@ -515,7 +515,7 @@ async function serve(req, env, ctx) {
       const form = await req.formData().catch(() => new FormData());
       // Nov 24, 2026: checked against Twilio's signature like every other /voice/ route (it used to be the one that was not).
       // The address Twilio signs is the one recordingTwiml (hearmax.js) gave it: SITE + this path, no query.
-      if (env.TWILIO_AUTH_TOKEN && !(await (await import('./hearmax.js')).twilioSigOk(env.TWILIO_AUTH_TOKEN, url.href, form, req.headers.get('x-twilio-signature')))) return new Response('Forbidden', { status: 403 });
+      if (!env.TWILIO_AUTH_TOKEN || !(await (await import('./hearmax.js')).twilioSigOk(env.TWILIO_AUTH_TOKEN, url.href, form, req.headers.get('x-twilio-signature')))) return new Response('Forbidden', { status: 403 });
       ctx.waitUntil((await import('./hearmax.js')).recordedHook(env, form, { ping: (t, b, click) => opsPing(env, t, b, 'default', 'microphone', click) }).catch(e => opsAlert(env, 'hear-max', 'always-open', 'Saving the Hear Max recording failed: ' + String((e && e.message) || e))));
       return new Response('ok');
     }
