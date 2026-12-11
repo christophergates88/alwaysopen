@@ -125,7 +125,8 @@ export async function handleVoice(req, env, ctx, url) {
   const body = await req.text();
   if (body.length > 20000) return txt('Too large', 413);
   const form = new URLSearchParams(body);
-  if (env.TWILIO_AUTH_TOKEN && !(await twilioSigOk(env.TWILIO_AUTH_TOKEN, url.href, form, req.headers.get('x-twilio-signature')))) return txt('Forbidden', 403);
+  // Dec 11 2026: fails closed. With no Twilio key on file nothing can prove a request came from Twilio, so refuse it.
+  if (!env.TWILIO_AUTH_TOKEN || !(await twilioSigOk(env.TWILIO_AUTH_TOKEN, url.href, form, req.headers.get('x-twilio-signature')))) return txt('Forbidden', 403);
   // Any outbound call's final status frees its calling line for the next one (callbacks.js dialDone, "one at a time").
   if (/status$/.test(kind) && form.get('CallSid') && /^(completed|busy|no-answer|failed|canceled)$/.test(String(form.get('CallStatus') || ''))) {
     const cb = await import('./callbacks.js');
