@@ -20,6 +20,7 @@
 // His contact's name, email and phone live only in that private row ('katie'), never in this public code.
 // The check-in link (/hq/fs/<ci>) is the backup's own: "I'm here" and nothing else. Its token (ci) is made here once.
 import { hqEnv } from './hqdb.js';
+import { proofMode, sealTrip, tripSealed } from './failsafeproof.js';
 
 const MIN = 60e3, H = 60 * MIN, DAY = 24 * H;
 export const CLAUDE_QUIET_MS = 26 * H;   // the Claude watch runs twice a day: 26 hours means two runs missed
@@ -190,7 +191,13 @@ export async function fsWatch(env, now, x) {
   if (!v.ci) { await put(h, [['$.ci', token()]], " AND IFNULL(json_extract(v, '$.ci'), '') = ''"); v = await readFs(h); }
   const out = [];
   if (v.drill_req && !(v.cloud_drill && ms(v.cloud_drill.at) >= ms(v.drill_req))) out.push(await drill(env, h, v, now, x));
-  if (v.state === 'tripped') { out.push(await finish(env, h, await readFs(h), now, x)); return out.join(' '); }
+  if (v.state === 'tripped') {
+    // two proofs (Dec 16, 2026): a stop is believed only when sealed, or when it's a silence stop and he really was quiet
+    const pr = await proven(env, h, v, now);
+    if (!pr.ok && proofMode(env) === 'enforce') { out.push(await refuse(env, h, v, pr, now, x)); return out.join(' '); }
+    if (!pr.ok && !(v.proof && v.proof.trip_at === String((v.trip || {}).at || ''))) await put(h, [['$.proof', { at: iso(now), ok: false, why: pr.why, mode: 'watch', trip_at: String((v.trip || {}).at || '') }, true]]);
+    out.push(await finish(env, h, await readFs(h), now, x)); return out.join(' ');
+  }
   if (v.state !== 'armed') { out.push(v.state ? 'state ' + v.state : 'no state'); return out.join(' '); }
   if (v.allclear && !v.allclear.sent_at) out.push(await allClear(env, h, v, now, x));
   const claudeAt = ms(v.watch && v.watch.at);
@@ -224,7 +231,9 @@ export async function fsWatch(env, now, x) {
   if (quietH < w2h && !warn.w1) { out.push(await warning(env, h, v, ls, 'w1', Math.floor(w1h / 24), now, x)); await line(out[out.length - 1]); return out.join(' '); }
   if (quietH >= w2h && quietH < trip && !warn.w2) { out.push(await warning(env, h, v, ls, 'w2', Math.floor(w2h / 24), now, x)); await line(out[out.length - 1]); return out.join(' '); }
   if (quietH >= trip) {
-    const ch = await put(h, [['$.state', 'tripped'], ['$.trip', { at: iso(now), reason: 'silence', by: 'cloud', last_seen: iso(ls.t) }, true], ['$.warn', {}, true]], " AND json_extract(v, '$.state') = 'armed'");
+    const mine = { at: iso(now), reason: 'silence', by: 'cloud', last_seen: iso(ls.t) };
+    mine.seal = await sealTrip(env, mine);
+    const ch = await put(h, [['$.state', 'tripped'], ['$.trip', mine, true], ['$.warn', {}, true]], " AND json_extract(v, '$.state') = 'armed'");
     if (ch) await line('stopped everything');
     out.push(await finish(env, h, await readFs(h), now, x));
     return out.join(' ');
@@ -245,6 +254,41 @@ async function warning(env, h, v, ls, slot, days, now, x) {
     'Your Failsafe stops everything and emails ' + who + ' in ' + left + ' unless you check in.\n\nTap to check in: ' + L + '\n\nAny tap in Gates HQ 2 counts too.\n\n' +
     "Sent by your Failsafe's Cloudflare backup (the Claude watch hasn't run" + (ms(v.watch && v.watch.at) ? ' since ' + fmtET(ms(v.watch.at)) : '') + ').', '', '');
   return 'WARNING ' + days + ' days quiet (push ' + p + ', email ' + m + '); stops in ' + left;
+}
+
+// Is this stop proven? Sealed by this Worker, or a silence stop that the signs of life themselves bear out (then it is
+// sealed here, so Always Open's own part believes it too).
+export async function proven(env, h, v, now) {
+  const t = (v && v.trip) || {};
+  if (await tripSealed(env, t)) return { ok: true, how: 'seal' };
+  if (t.reason === 'silence') {
+    const at = Math.min(ms(t.at) || now, now);
+    const ls = await lastSign(h, v, at);
+    const away = ms(v.away_until);
+    const quietH = (at - ls.t) / H;
+    if (!(away > at) && quietH >= hoursOf(v) - 1) {
+      const seal = await sealTrip(env, t);
+      if (seal) await put(h, [['$.trip.seal', seal]], " AND json_extract(v, '$.state') = 'tripped' AND IFNULL(json_extract(v, '$.trip.at'), '') = '" + String(t.at || '').replace(/[^0-9TZ:.-]/g, '') + "'");
+      return { ok: true, how: 'quiet ' + Math.floor(quietH) + ' h' };
+    }
+    return { ok: false, why: 'a silence stop, but the last sign of him was ' + agoWords(at - ls.t) + ' before it (' + ls.why + ')', ls };
+  }
+  return { ok: false, why: 'a stop with no seal (' + String(t.reason || 'no reason').slice(0, 20) + ', by ' + String(t.by || 'nobody').slice(0, 20) + ')' };
+}
+// A stop with no proof: back to armed, nothing sent, and he is told once in 6 hours.
+async function refuse(env, h, v, pr, now, x) {
+  const t = v.trip || {};
+  const rec = { at: iso(now), trip_at: String(t.at || ''), reason: String(t.reason || '').slice(0, 20), by: String(t.by || '').slice(0, 20), why: String(pr.why || '').slice(0, 160) };
+  await h.DB.prepare("UPDATE hq_kv SET v = json_set(json_remove(v, '$.trip'), '$.state', 'armed', '$.refused', json(?1)) WHERE k = 'failsafe' AND json_extract(v, '$.state') = 'tripped' AND IFNULL(json_extract(v, '$.trip.at'), '') = ?2")
+    .bind(JSON.stringify(rec), rec.trip_at).run();
+  if (now - ms(v.refused_told_at) >= 6 * H) {
+    await put(h, [['$.refused_told_at', iso(now)]]);
+    const body = 'Something set your Failsafe to stopped (' + fmtET(ms(t.at) || now) + ' Eastern), but it was not your Stop button and you were not quiet for ' + Math.round(hoursOf(v) / 24) +
+      ' days. Nothing was sent, nobody was told, billing is untouched, and it is back on. If you meant to stop it, hold Stop in Gates HQ 2. If you did not, something wrote to your database: tell Claude.';
+    await pushHim(env, x, { title: 'Failsafe: a false stop was refused', body, priority: 'high', tags: 'rotating_light' });
+    await mailOne(env, x, env.MAIL_TO, 'Failsafe: a false stop was refused', body + '\n\nSent by your Failsafe.', '', '');
+  }
+  return 'REFUSED a stop with no proof: ' + rec.why;
 }
 
 // Finish a stop: everything here that isn't done yet. Safe to run again: each part is claimed, then marked done.

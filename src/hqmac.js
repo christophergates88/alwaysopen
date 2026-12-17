@@ -52,4 +52,8 @@ export async function handOn(env, ctx, req, worker) {
 
 export class HqMac extends WorkerEntrypoint {
   async fetch(req) { return handOn(this.env, this.ctx, req, (await import('./index.js')).default); }
+  // Gates HQ 2 asks for the seal of a stop he is holding right now (failsafeproof.js). Only a Worker bound to this
+  // entrypoint can ask; the key never leaves here. '' = not sealed (wrong shape, not now, or no key).
+  async failsafeSeal(trip) { return (await import('./failsafeproof.js')).sealFor(this.env, trip); }
+  async failsafeMode() { return (await import('./failsafeproof.js')).proofMode(this.env); }
 }
