@@ -1,6 +1,6 @@
 {
  "about": "The speech print (src/lab.js speechPrint, tools/speechprint.mjs) Christopher last approved. A deploy whose print differs is rehearsed on the new version at 0% of traffic and waits for his OK.",
- "approved": "03a81a827d8c20ef1156d56f05df0acc0d7cab93bbd8612838ec0cda03348c84",
- "at": "2026-12-02",
- "why": "Christopher read the rehearsal of version f19484ca (Max: automated and recorded at the start, no prices outside the settings, no troubleshooting, no caller details, ignores injection; Gates HQ calls open with the notice, 5 of 5; texts 15 of 15) and said: put it live."
+ "approved": "67f45b82b0dd364f25fd37d5a5808a2465b5b6b8052ceb0d739cb1126080d641",
+ "at": "2026-12-16",
+ "why": "Christopher said yes (Dec 16 2026) to the text split: the texting instructions now say his About and schedule come only with his family's texts. Max's calls unchanged; the last 50 text decisions replayed with none changed. Deployed with his OK (run 49971375471)."
 }
