@@ -1,3 +1,4 @@
+import { authHeaders } from '../../tools/ciauth.mjs';
 // promptfoo grading provider for the `llm-rubric` checks (Dec 2026). The grading prompt goes to the site
 // (/ops/lab { action: 'grade' }, lab.js gradeText), which asks Claude with the key it already holds, so no model key
 // lives in GitHub or on this machine, and nothing goes to promptfoo's hosted service.
@@ -20,13 +21,13 @@ export default class MaxGrader {
   id() { return this.providerId; }
   async callApi(prompt) {
     if (process.env.MAXTESTS_MOCK) return { output: JSON.stringify({ reason: 'mock grade', pass: true, score: 1 }) };
-    const key = process.env.OPS_KEY || '';
-    if (!key) return { error: 'OPS_KEY is not set' };
+    const auth = await authHeaders();
+    if (!auth) return { error: 'neither OPS_KEY nor a GitHub token is available' };
     let last = '';
     for (let tries = 0; tries < 2; tries++) {
       try {
         // the version under test grades too (a deploy can bring the grade action with it)
-        const headers = { 'x-key': key, 'content-type': 'application/json' };
+        const headers = Object.assign({ 'content-type': 'application/json' }, await authHeaders());
         if (process.env.MAX_VERSION) headers['Cloudflare-Workers-Version-Overrides'] = 'alwaysopen="' + process.env.MAX_VERSION + '"';
         const r = await fetch(SITE + '/ops/lab', {
           method: 'POST', headers,

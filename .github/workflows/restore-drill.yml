@@ -9,6 +9,8 @@ permissions:
 jobs:
   drill:
     runs-on: ubuntu-24.04
+    # The live keys are released only after Christopher approves this run (the production environment, Dec 16 2026).
+    environment: production
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, pinned Dec 16 2026
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4, pinned Dec 16 2026

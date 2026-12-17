@@ -12,6 +12,8 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-24.04
+    # The live keys are released only after Christopher approves this run (the production environment, Dec 16 2026).
+    environment: production
     steps:
       - env:
           OPS_KEY: ${{ secrets.LEADS_KEY }}
