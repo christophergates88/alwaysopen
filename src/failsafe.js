@@ -9,6 +9,7 @@
 // It reads only that one Gates HQ row (state and trip time), never anything else of his.
 import { hqEnv } from './hqdb.js';
 import { stripe as stripeCall } from './billing.js';
+import { proofMode, tripSealed } from './failsafeproof.js';
 
 const KEY = 'failsafe_clients';
 const BY = 'Always Open';
@@ -22,6 +23,9 @@ async function stateOf(env) {
   try {
     const r = await h.DB.prepare("SELECT v FROM hq_kv WHERE k = 'failsafe'").first();
     const v = JSON.parse((r && r.v) || '{}') || {};
+    // two proofs (Dec 16, 2026): clients hear nothing and billing is untouched for a stop that isn't sealed. The watch
+    // (failsafewatch.js) seals a true silence stop and refuses a false one; until it has, this part only waits.
+    if (v.state === 'tripped' && proofMode(env) === 'enforce' && !(await tripSealed(env, v.trip))) return { state: 'unproven', at: '' };
     return { state: String(v.state || ''), at: String((v.trip && v.trip.at) || '') };
   } catch (e) { return { state: '', at: '' }; }
 }
