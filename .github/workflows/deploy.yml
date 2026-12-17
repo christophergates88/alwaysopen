@@ -18,6 +18,8 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
+    # The live keys are released only after Christopher approves this run (the production environment, Dec 16 2026).
+    environment: production
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, pinned Dec 16 2026
         with: { fetch-depth: 50, persist-credentials: false }

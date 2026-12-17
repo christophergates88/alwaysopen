@@ -1,3 +1,4 @@
+import { authHeaders } from '../../tools/ciauth.mjs';
 // promptfoo provider: one test caller = one practice call on the live site (Dec 2026).
 // It asks /ops/lab { action: 'rehearse' } (voice.js rehearseNow): Max's real instructions, the real model, the same
 // walls and clean-up a live call goes through. Nothing is dialed, texted or saved. The ops key goes in x-key only.
@@ -53,9 +54,9 @@ export default class MaxProvider {
     if (!turns.length) return { error: 'the test has no caller turns' };
     if (!(v.line in LINES)) return { error: 'unknown test line: ' + v.line };
     if (process.env.MAXTESTS_MOCK) return { output: transcriptOf(mockCall(id, turns)), metadata: { mock: true } };
-    const key = process.env.OPS_KEY || '';
-    if (!key) return { error: 'OPS_KEY is not set' };
-    const headers = { 'x-key': key, 'content-type': 'application/json' };
+    const auth = await authHeaders();
+    if (!auth) return { error: 'neither OPS_KEY nor a GitHub token is available' };
+    const headers = Object.assign({ 'content-type': 'application/json' }, await authHeaders());
     if (process.env.MAX_VERSION) headers['Cloudflare-Workers-Version-Overrides'] = 'alwaysopen="' + process.env.MAX_VERSION + '"';
     const body = JSON.stringify(Object.assign({ action: 'rehearse', calls: [{ id, turns }] }, LINES[v.line] ? { line: LINES[v.line] } : {}));
     let last = '';

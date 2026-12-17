@@ -10,6 +10,8 @@ permissions:
 jobs:
   rehearse:
     runs-on: ubuntu-24.04
+    # The live keys are released only after Christopher approves this run (the production environment, Dec 16 2026).
+    environment: production
     steps:
       - name: Practice calls and texts
         env:

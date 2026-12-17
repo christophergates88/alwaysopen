@@ -205,8 +205,11 @@ async function serve(req, env, ctx) {
       // The Lab (lab.js): rules in, corpus in, the deploy gate's checks, the live attacker run, the HQ tile. Counts and
       // scores out, never a word list or an attack. Ops key.
       const k = req.headers.get('x-key') || '';
-      if (req.method !== 'POST' || !env.LEADS_KEY || !(await sameKey(k, env.LEADS_KEY))) return json({ ok: false, error: 'not allowed' }, 403);
+      const opsOk = req.method === 'POST' && !!env.LEADS_KEY && await sameKey(k, env.LEADS_KEY);
+      if (req.method !== 'POST' || (!opsOk && !/^bearer\s+/i.test(req.headers.get('authorization') || ''))) return json({ ok: false, error: 'not allowed' }, 403);
       let b = {}; try { b = JSON.parse(await req.text()); } catch (e) { return json({ ok: false, error: 'not json' }, 400); }
+      // without the ops key: only the weekly Max tests, by GitHub's signed token (ciauth.js), and only their three actions
+      if (!opsOk && !(await (await import('./ciauth.js')).testsAllowed(req, b.action))) return json({ ok: false, error: 'not allowed' }, 403);
       const lab = await import('./lab.js');
       const both = Object.assign({}, env, { HQDB: hqEnv(env).DB });
       if (b.action === 'sync') return json(await lab.syncRules(both, b.which === 'hq' ? 'hq' : 'max', b.bundle), 200);

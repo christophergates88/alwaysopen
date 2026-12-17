@@ -11,6 +11,8 @@ permissions:
 jobs:
   key:
     runs-on: ubuntu-24.04
+    # The live keys are released only after Christopher approves this run (the production environment, Dec 16 2026).
+    environment: production
     steps:
       - name: Make the key and give it to the worker
         env:

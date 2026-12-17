@@ -10,8 +10,11 @@ on:
     inputs:
       version: { description: "A Worker version id to test at 0% (empty = the live version)", default: "" }
 concurrency: { group: max-tests, cancel-in-progress: false }
+# No key here (Dec 16 2026): the job proves who it is with GitHub's signed token (src/ciauth.js), which opens only the
+# test actions. The live keys sit behind Christopher's approval tap in the production environment.
 permissions:
   contents: read
+  id-token: write
 jobs:
   maxtests:
     runs-on: ubuntu-24.04
@@ -27,6 +30,5 @@ jobs:
           key: promptfoo-cache-v1
       - name: Run the test callers
         env:
-          OPS_KEY: ${{ secrets.LEADS_KEY }}
           MAX_VERSION: ${{ github.event.inputs.version }}
         run: node tools/maxtests.mjs

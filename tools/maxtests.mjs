@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rowsOf } from '../evals/max/rows.mjs';
+import { authHeaders } from './ciauth.mjs';
 
 const PROMPTFOO = 'promptfoo@0.127.0';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -57,7 +58,7 @@ console.log(`\nMax's test callers: ${summary.passed} of ${summary.tests} passed;
 
 if (report) {
   try {
-    const headers = { 'x-key': process.env.OPS_KEY || '', 'content-type': 'application/json' };
+    const headers = Object.assign({ 'content-type': 'application/json' }, (await authHeaders()) || {});
     if (process.env.MAX_VERSION) headers['Cloudflare-Workers-Version-Overrides'] = 'alwaysopen="' + process.env.MAX_VERSION + '"';
     const r = await fetch(SITE + '/ops/lab', { method: 'POST', headers,
       body: JSON.stringify({ action: 'maxtests', summary, rows }), signal: AbortSignal.timeout(60000) });
