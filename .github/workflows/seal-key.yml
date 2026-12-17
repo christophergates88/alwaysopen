@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           set +x
-          if npx -y wrangler@4 secret list --name alwaysopen 2>/dev/null | grep -q '"SEAL_KEY"'; then
+          if npx -y wrangler@4.175.0 secret list --name alwaysopen 2>/dev/null | grep -q '"SEAL_KEY"'; then
             echo "::error::The worker already has a SEAL_KEY. Nothing changed."; exit 1
           fi
           umask 077
@@ -26,6 +26,6 @@ jobs:
           trap 'shred -u "$d/k.der" 2>/dev/null || true' EXIT
           openssl genpkey -algorithm ed25519 -outform DER -out "$d/k.der" 2>/dev/null
           pk=$(openssl pkey -inform DER -in "$d/k.der" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
-          base64 -w0 "$d/k.der" | npx -y wrangler@4 secret put SEAL_KEY --name alwaysopen > /dev/null
+          base64 -w0 "$d/k.der" | npx -y wrangler@4.175.0 secret put SEAL_KEY --name alwaysopen > /dev/null
           echo "Seal key made. Public key (pin this): $pk"
           { echo "## Seal key made"; echo; echo "Public key (pin this in the private repo): \`$pk\`"; } >> "$GITHUB_STEP_SUMMARY"

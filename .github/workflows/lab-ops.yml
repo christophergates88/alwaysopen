@@ -7,6 +7,8 @@ on:
       action:
         description: "meaning (rebuild the meaning wall and score it), tile (the Lab's numbers), live (attack test, about 30 cents)"
         default: "tile"
+permissions:
+  contents: read
 jobs:
   run:
     runs-on: ubuntu-24.04

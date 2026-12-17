@@ -5,6 +5,8 @@ on:
   workflow_dispatch:
     inputs:
       what: { description: "all, calls or texts", default: "all" }
+permissions:
+  contents: read
 jobs:
   rehearse:
     runs-on: ubuntu-24.04
