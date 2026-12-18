@@ -236,3 +236,41 @@ test('someone he knows who hangs up without a word still reaches him; a stranger
   assert.equal(pushes.length, 0);
   assert.equal((await e2.DB.prepare('SELECT result FROM hq_calls_in').first()).result, 'hangup');
 });
+
+const FEDEX = 'This is Sam with FedEx. I am calling about a scheduled pickup. Our driver has made an attempt, and there will be a follow-up on tomorrow. Please have the package ready between eight AM and eight PM. Thank you.';
+test('a carrier about a package always rings his phone and lands on his day, whatever the write-up calls it', async () => {
+  reset(); const e = env();
+  const { R, row } = await room(e, STRANGER);
+  await past(R);
+  claude = ['Thanks, Sam. Is there a tracking number?'];
+  await heard(R, FEDEX);
+  const day = new Date(Date.now() + 864e5), date = HC.eastern(day.getTime()).date;
+  claude = [JSON.stringify({ result: 'handled', summary: 'FedEx tries the pickup again tomorrow, 8 AM to 8 PM.', callback: false, urgent: false, best: '', date, time: '08:00' })];
+  await R.room.finalize('closed');
+  assert.equal(pushes.length, 1); assert.equal(pushes[0].title, 'FedEx called about a package'); assert.match(pushes[0].body, /8 AM to 8 PM/);
+  if (!(await import('../src/push.js')).isNight()) assert.equal(pushes[0].priority, 'high');
+  const p = await e.DB.prepare('SELECT * FROM hq_plans WHERE key = ?1').bind('callin-' + row.id).first();
+  assert.equal(p.date, date); assert.equal(p.t, '08:00'); assert.equal(p.kind, 'appointment'); assert.match(p.what, /FedEx/);
+});
+test('a package call still reaches him when the write-up fails; a fake carrier marked spam does not', async () => {
+  reset(); const e = env();
+  const { R } = await room(e, STRANGER); await past(R);
+  claude = ['Okay, I will tell him.']; await heard(R, 'UPS driver here, I have a package to drop off.');
+  claude = []; await R.room.finalize('closed');
+  assert.equal(pushes.length, 1); assert.equal(pushes[0].title, 'UPS called about a package');
+  reset(); const e2 = env();
+  const { R: R2 } = await room(e2, STRANGER); await past(R2);
+  claude = ['He’s not interested. Goodbye.[SPAM][END]']; await heard(R2, 'FedEx package held, pay a fee now with a gift card.');
+  claude = [JSON.stringify({ result: 'spam', summary: 'Fake FedEx fee.', callback: false, urgent: false, best: '' })];
+  await R2.room.finalize('closed');
+  assert.equal(pushes.length, 0);
+});
+test('what counts as a package call is read from the caller, and only a near real day is kept', () => {
+  const P = t => A.parcelOf([{ r: 'a', t: 'FedEx package' }, { r: 'u', t }]);
+  assert.equal(P('Hi it is FedEx for a pick up'), 'FedEx'); assert.equal(P('this is U.P.S. with a delivery'), 'UPS'); assert.equal(P('your delivery driver is outside with a package'), 'A delivery driver');
+  for (const t of ['Can you pick up milk?', 'I work at FedEx, call me back', 'two pick ups for delivery of mulch', 'Your prescription is ready for pickup', '']) assert.equal(P(t), '', t);
+  const now = Date.parse('2026-12-15T17:00:00Z');
+  assert.deepEqual(A.parcelDay({ date: '2026-12-16', time: '08:00' }, now), { date: '2026-12-16', t: '08:00' });
+  assert.deepEqual(A.parcelDay({ date: '2026-12-15', time: '8am' }, now), { date: '2026-12-15', t: '' });
+  for (const d of ['2026-12-14', '2027-03-01', 'tomorrow', '', '2026-13-99']) assert.equal(A.parcelDay({ date: d }, now), null, d);
+});

@@ -72,7 +72,7 @@ export function isMuted(names, ...texts) {
   });
 }
 
-async function ensure(env) {
+export async function ensure(env) {
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS hq_plans (key TEXT PRIMARY KEY, date TEXT, t TEXT, end_t TEXT, what TEXT, who TEXT, place TEXT, quote TEXT, status TEXT, src TEXT, at TEXT, made TEXT)').run();
   const have = new Set(((await env.DB.prepare('PRAGMA table_info(hq_plans)').all()).results || []).map(c => c.name));
   for (const [c, t] of [['kind', 'TEXT'], ['amount', 'REAL'], ['important', 'INTEGER'], ['link', 'TEXT']]) if (!have.has(c)) await env.DB.prepare(`ALTER TABLE hq_plans ADD COLUMN ${c} ${t}`).run();
