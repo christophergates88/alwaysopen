@@ -9,7 +9,10 @@
 const pushOps = async (...a) => { try { return await (await import('./app.js')).opsPing(...a); } catch (e) { return 0; } };
 const mailOps = async (env, subject, text, neon) => { try { return await (await import('./app.js')).mailOwner(env, subject, text, neon, 'Always Open money watch'); } catch (e) { return 'off'; } };
 
-const TWILIO_WARN_DAYS = 10, TWILIO_URGENT_DAYS = 3, TWILIO_WARN_USD = 25, TWILIO_URGENT_USD = 10;
+// Days left is what matters (Dec 19, 2026): a flat $25 floor warned every day for weeks while $19.89 still covered about
+// 80 days of the line's real spending. So it warns when about two weeks are left, and the dollar floors only catch a
+// balance too small to ride out one busy day or a monthly number fee.
+const TWILIO_WARN_DAYS = 14, TWILIO_URGENT_DAYS = 3, TWILIO_WARN_USD = 5, TWILIO_URGENT_USD = 2;
 const WARN_EVERY = 24 * 3600e3, URGENT_EVERY = 4 * 3600e3;
 
 let ready = false;
@@ -30,7 +33,8 @@ export async function fundAlert(env, key, level, title, body, opts) {
   if (level === 'ok') { await env.DB.prepare('DELETE FROM funding_alerts WHERE k LIKE ?1').bind(key + ':%').run(); return 'cleared'; }
   const k = key + ':' + level, now = Date.now();
   const row = await env.DB.prepare('SELECT at FROM funding_alerts WHERE k = ?1').bind(k).first();
-  if (row && (opts && opts.once || now - row.at < (level === 'urgent' ? URGENT_EVERY : WARN_EVERY))) return 'limited';
+  const every = (opts && opts.every) || (level === 'urgent' ? URGENT_EVERY : WARN_EVERY);
+  if (row && (opts && opts.once || now - row.at < every)) return 'limited';
   await env.DB.prepare('INSERT INTO funding_alerts (k, at) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET at = excluded.at').bind(k, now).run();
   // Loud at night only for Twilio running dry: at zero, callers get nothing, not even the voicemail backup.
   const loud = key === 'twilio' && level === 'urgent';
@@ -123,7 +127,9 @@ export function renewalsDue(spec, now) {
 // signup, call and client message reaches Christopher by push and email the moment it happens. So a stopped check is
 // said once a day, in plain words, never as an urgent push. (Until Nov 11 it went out as "urgent" every four hours and
 // said reviews weren't being drafted: 25 pushes in five days, for something that could wait.)
-const CHECK_WARN_H = 14, CHECK_URGENT_H = 30;
+// Once it has been off for 3 days it was most likely switched off on purpose, so the reminder drops to once a week
+// (Dec 19, 2026: it had gone out every day for a month).
+const CHECK_WARN_H = 14, CHECK_URGENT_H = 30, CHECK_QUIET_H = 72, CHECK_QUIET_EVERY = 7 * 864e5;
 export async function ensureHeartbeats(env) {
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS heartbeats (task TEXT PRIMARY KEY, at TEXT)').run();
 }
@@ -141,11 +147,12 @@ export async function checkHeartbeat(env, now) {
   const lv = checkLevel(r && r.at, now);
   if (lv.level === 'unknown') return { check: 'no heartbeat yet' };
   if (lv.level === 'ok') { await fundAlert(env, 'check-run', 'ok'); return { check: 'ok' }; }
-  const h = Math.floor(lv.hours), ago = h >= 48 ? Math.floor(h / 24) + ' days' : h + ' hours';
+  const h = Math.floor(lv.hours), ago = h >= 48 ? Math.floor(h / 24) + ' days' : h + ' hours', quiet = lv.hours >= CHECK_QUIET_H;
   const sent = await fundAlert(env, 'check-run', 'warn', lv.level === 'urgent' ? 'Always Open: HQ has stopped updating itself' : 'Always Open: HQ hasn’t updated itself lately',
-    'The Always Open check last ran ' + etTime(r.at) + ' (' + ago + ' ago). New leads, signups, calls and client messages still reach you right away. They just aren’t being filed in Always Open HQ, and the daily summary isn’t being written.',
+    'The Always Open check last ran ' + etTime(r.at) + ' (' + ago + ' ago). New leads, signups, calls and client messages still reach you right away. They just aren’t being filed in Always Open HQ, and the daily summary isn’t being written.' + (quiet ? ' If you switched it off on purpose, nothing is wrong; this reminder now comes once a week.' : ''),
     { doThis: 'Tell Claude: “turn the Always Open check back on.” Or open claude.ai, Scheduled tasks, and turn on “Always Open check”.',
-      stats: [{ n: h >= 48 ? String(Math.floor(h / 24)) : String(h), label: (h >= 48 ? 'days' : 'hours') + ' since it ran', tone: 'bad' }] });
+      stats: [{ n: h >= 48 ? String(Math.floor(h / 24)) : String(h), label: (h >= 48 ? 'days' : 'hours') + ' since it ran', tone: 'bad' }],
+      every: quiet ? CHECK_QUIET_EVERY : undefined });
   return { check: lv.level, alert: sent };
 }
 export async function checkRunLine(env) {
