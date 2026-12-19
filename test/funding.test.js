@@ -11,9 +11,14 @@ test('spending counts drops only, so a top-up is not mistaken for income', () =>
 test('warning and urgent levels by dollars and by days left', () => {
   assert.equal(twilioLevel(200, 5).level, 'ok');
   assert.equal(twilioLevel(40, 5).level, 'warn');      // 8 days left
+  assert.equal(twilioLevel(65, 5).level, 'warn');      // 13 days left: inside two weeks
   assert.equal(twilioLevel(12, 5).level, 'urgent');    // under 3 days
-  assert.equal(twilioLevel(20, 0).level, 'warn');      // under $25
-  assert.equal(twilioLevel(8, 0).level, 'urgent');     // under $10
+  assert.equal(twilioLevel(4, 0).level, 'warn');       // under $5
+  assert.equal(twilioLevel(1.5, 0).level, 'urgent');   // under $2
+  // Dec 18, 2026: $19.96 at $0.23 a day is about 87 days, and it warned every day. Now it stays quiet.
+  assert.equal(twilioLevel(19.96, 0.23).level, 'ok');
+  assert.equal(twilioLevel(20, 0).level, 'ok');        // no spending to measure and well above the floors
+  assert.equal(twilioLevel(3.2, 0.23).level, 'warn');  // about 14 days left at that pace
 });
 test('renewal reminders at 30, 7 and 1 days', () => {
   const now = Date.parse('2027-09-25T12:00:00Z');

@@ -88,7 +88,7 @@ a client by hand, the approved wording for regulated clients, and the monthly re
 ## The Always Open check (a Claude scheduled task, outside the Worker)
 
 Four times a day it files new signups, leads, calls and app activity into Always Open HQ and writes the daily summary.
-It writes a heartbeat each run; when the heartbeat is over 14 hours old the site says so once a day, as a normal push
+It writes a heartbeat each run; when the heartbeat is over 14 hours old the site says so once a day (once a week after 3 days off, since that usually means it was switched off on purpose), as a normal push
 (`checkHeartbeat` in `src/funding.js`). It is not an emergency: the site drafts review replies itself, and every lead,
 signup, call and client message reaches Christopher by push and email as it happens. To restart it: claude.ai,
 Scheduled tasks, turn on "Always Open check" (or tell Claude to).
