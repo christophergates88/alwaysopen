@@ -282,6 +282,29 @@ function draftOf(d) {
   return { action: str('action', 12), reply: str('reply', 400), tell: str('tell', 300), suggest: str('suggest', 400), category: str('category', 20), todo: str('todo', 160), urgent: d.urgent === true, done: d.done === true, held: str('held', 160) };
 }
 
+// Owen's own extra checks (Dec 21 2026). In Shadow Ask his text decisions matched Claude's 4 of 21 times, and twice he
+// would have replied where Claude stayed quiet. Christopher: "A safety guard on Owen's text drafts, live today". On top
+// of every check Claude's answers get (holds, replyOk, the walls), an Owen reply that promises something, says something
+// is done, talks money or health, names a time or day the other person never wrote, runs long, or goes to someone he
+// doesn't know is not Owen's to send: Claude answers the chat instead (askClaude, the normal path), and with Claude
+// out it goes to him with no draft at all. Never loosen these to let more of Owen's words through.
+const OWEN_PROMISE = /\b(?:i(?:'|’)?ll|i will|i(?:'|’)?m going to|gonna|i can (?:be|come|get|pick|bring|meet|do|make)|on my way|omw|be there|count me in|i promise|for sure|definitely|no problem,? i)\b/i;
+const OWEN_DONE = /\b(?:i (?:already |just )?(?:did|sent|paid|booked|ordered|called|scheduled|cancell?ed|picked (?:it |them )?up|dropped (?:it |them )?off|bought|handled|fixed|got it done)|(?:it(?:'|’)?s|that(?:'|’)?s|all|everything(?:'|’)?s) (?:done|sent|paid|booked|handled|taken care of|set)|already (?:done|sent|paid|booked|handled))\b/i;
+const OWEN_HEALTH = /\b(?:doctor|dr\.|hospital|urgent care|er visit|sick|fever|meds?|medicine|medication|prescription|pharmacy|pregnan\w*|surgery|diagnos\w*|allerg\w*|therap\w*|test results?|covid|flu)\b/i;
+const OWEN_MONEY = /\$|\b(?:pay|paid|owe|owed|venmo|cash ?app|zelle|paypal|money|bill|loan|refund|card|deposit|invoice)\b/i;
+const OWEN_WHEN = /\b(?:at \d{1,2}(?::\d{2})?\b|\d{1,2}(?::\d{2})?\s?(?:am|pm)|\d{1,2}:\d{2}|(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|tonight|next week|this weekend|\d{1,2}\/\d{1,2})\b/gi;
+export function owenRisks(reply, heard, o = {}) {
+  const r = String(reply || ''), seen = (heard || []).map(String).join(' \n ').toLowerCase(), why = [];
+  if (!o.known) why.push('someone he doesn’t know');
+  if (OWEN_PROMISE.test(r)) why.push('makes a promise');
+  if (OWEN_DONE.test(r)) why.push('says something is done');
+  if (OWEN_MONEY.test(r)) why.push('money');
+  if (OWEN_HEALTH.test(r)) why.push('health');
+  if ((r.match(OWEN_WHEN) || []).some(m => !seen.includes(m.toLowerCase()))) why.push('a time or day they didn’t write');
+  if (r.length > 240) why.push('too long');
+  return why;
+}
+
 // One conversation: what to do about the texts waiting in it. h: { now, ctx: {day, cal, plans, family, settings, job} }.
 // h.draft (Dec 5 2026): Owen's decision from the Mac, used in place of asking Claude; null when Owen couldn't answer.
 export async function decide(env, chat, h) {
@@ -289,9 +312,21 @@ export async function decide(env, chat, h) {
   const out = f.out;
   if (!f.fresh) return out;
   const { name, fresh, job, C, fl, hold, fam, st, handle } = f;
-  const owen = h.draft !== undefined;
-  const d = owen ? draftOf(h.draft) : await askClaude(env, claudeUser(f, chat, h));
+  let owen = h.draft !== undefined;
+  let d = owen ? draftOf(h.draft) : await askClaude(env, claudeUser(f, chat, h));
+  let owenHeld = '';
+  if (owen && d && d.action === 'reply' && !d.held) {   // a draft the Mac's own check held already goes to him, as before
+    const heard = (chat.msgs || []).map(m => m && m.text).concat(fresh);
+    const risk = owenRisks(d.reply, heard, { known: !!chat.known });
+    if (risk.length) {
+      owenHeld = 'Owen’s draft held: ' + risk.join(', ');
+      const c = await askClaude(env, claudeUser(f, chat, h));
+      if (c) { d = c; owen = false; }
+      else d = Object.assign({}, d, { action: 'escalate', reply: '', suggest: '', held: '' });
+    }
+  }
   out.writer = owen ? 'owen' : 'claude';
+  if (owenHeld) out.owenHeld = owenHeld;
   if (!d) { out.action = 'escalate'; out.tell = `${name} texted you and ${owen ? 'Owen' : 'Gates HQ'} couldn't read it right now.`; out.why = owen ? 'Owen did not answer' : 'the model did not answer'; out.category = 'unsure'; out.noModel = true; return out; }
   if (owen && d.held) hold.push('Owen: ' + d.held);
   out.action = /^(reply|escalate|none)$/.test(d.action) ? d.action : 'escalate';
@@ -318,6 +353,7 @@ export async function decide(env, chat, h) {
   if (out.action === 'escalate') { out.reply = ''; if (!out.tell) out.tell = `${name} texted you: “${fresh[fresh.length - 1].slice(0, 120)}”`; if (!replyOk(out.suggest, C)) out.suggest = ''; }
   if (out.action !== 'reply') out.reply = '';
   if (!out.why) out.why = out.category;
+  if (owenHeld) out.why = owenHeld + (out.why && out.why !== out.category ? '; ' + out.why : '');
   // People on his tell-me list: their texts already reach him, so no push of our own
   // unless it's urgent. It's still logged for his page, with the suggested reply.
   out.quiet = out.action === 'escalate' && !out.urgent && ((fam && fam.texts === 'tell') || st.tell.includes(ph10(handle)));

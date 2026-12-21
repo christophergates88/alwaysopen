@@ -309,6 +309,43 @@ test('Owen: no draft (his Mac couldn’t answer) hands the text over and says so
   assert.equal(r.decisions.length, 1); assert.deepEqual(r.retry, []);
 });
 
+// Dec 21 2026: Owen's own extra checks ("A safety guard on Owen's text drafts, live today"). In Shadow Ask he replied
+// twice where Claude stayed quiet. A risky Owen reply goes to Claude instead; with Claude out, to Christopher with no draft.
+test('owenRisks: promises, "it\'s done", money, health, a time they never wrote, strangers', () => {
+  const heard = ['yo you still good for thursday', 'yep what time again'];
+  assert.deepEqual(T.owenRisks('yep see you thursday', heard, { known: true }), []);
+  assert.deepEqual(T.owenRisks('haha same', heard, { known: true }), []);
+  for (const [r, why] of [['I\'ll be there at 6', 'makes a promise'], ['already paid it', 'says something is done'], ['I can pick it up tomorrow', 'makes a promise'],
+    ['send me the bill', 'money'], ['hope the doctor visit goes ok', 'health'], ['how about saturday', 'a time or day they didn’t write'], ['ok', 'someone he doesn’t know']]) {
+    assert.ok(T.owenRisks(r, heard, { known: !/^ok$/.test(r) }).includes(why), r);
+  }
+  assert.ok(T.owenRisks('x'.repeat(260), heard, { known: true }).includes('too long'));
+});
+
+test('Owen: a risky draft is answered by Claude instead; with Claude out it goes to him with no draft; a safe one is untouched', async () => {
+  const e = env(); seen = [];
+  await setMode(e, 'on', { writer: 'owen' });
+  const draft = { action: 'reply', category: 'logistics', urgent: false, reply: 'I\'ll be there at 6, already booked the table', tell: 'Told Mike 6.', suggest: '', todo: '' };
+  answers = [{ action: 'reply', category: 'logistics', urgent: false, reply: 'whatever time works for you, thursday', tell: 'Asked Mike what time suits him.', suggest: '', todo: '' }];
+  let r = await postB(e, { chats: [chat()], drafts: { '+14785550123': draft } });
+  assert.equal(seen.length, 1, 'Claude was asked once');
+  assert.equal(r.decisions[0].writer, 'claude'); assert.equal(r.decisions[0].reply, 'whatever time works for you, thursday');
+  assert.match(r.decisions[0].why, /Owen’s draft held: makes a promise, says something is done, a time or day they didn’t write/);
+  // Claude out: handed to him, Owen's words nowhere, no Send link
+  answers = [null];
+  r = await postB(e, { chats: [chat()], drafts: { '+14785550123': draft } });
+  assert.equal(r.decisions[0].action, 'escalate'); assert.equal(r.decisions[0].reply, ''); assert.equal(r.decisions[0].suggest, ''); assert.equal(r.decisions[0].approve, '');
+  assert.match(r.decisions[0].why, /Owen’s draft held/);
+  // a stranger: never Owen's to answer
+  answers = [null]; seen = [];
+  r = await postB(e, { chats: [chat({ known: false, name: '' })], drafts: { '+14785550123': { action: 'reply', category: 'chat', reply: 'haha same', tell: '', suggest: '', todo: '' } } });
+  assert.notEqual(r.decisions[0].action, 'reply');
+  // safe: untouched, Claude not asked
+  seen = [];
+  r = await postB(e, { chats: [chat()], drafts: { '+14785550123': Object.assign({}, draft, { reply: 'yep see you thursday' }) } });
+  assert.equal(r.decisions[0].action, 'reply'); assert.equal(r.decisions[0].writer, 'owen'); assert.equal(seen.length, 0);
+});
+
 // The split (Dec 16 2026): what the writer is shown is decided by code from who is texting. Someone outside his family
 // gets a writer that holds nothing of his to give away, whatever their text says.
 test('the split: outside his family the writer sees the chat and only what already names them; family see what they always did', async () => {
