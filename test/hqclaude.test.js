@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 register('./rehearsal/hooks.mjs', import.meta.url);
-const { relayBody, askClaude, HqClaude, HQ_MODELS } = await import('../src/hqclaude.js');
+const { relayBody, askClaude, askClaudeStream, HqClaude, HQ_MODELS } = await import('../src/hqclaude.js');
 
 test('keeps to two models, caps the length, never streams, and leaves the rest alone', () => {
   const b = relayBody({ model: 'claude-opus-9', max_tokens: 99999, stream: true, system: 's', tools: [{ name: 't' }], messages: [{ role: 'user', content: 'hi' }] });
@@ -30,6 +30,21 @@ test('one call to Anthropic with the key in the header only; errors come back as
   const down = await askClaude(env, {}, async () => { throw new Error('offline'); });
   assert.equal(down.ok, false);
   assert.equal((await askClaude({}, {})).ok, false);
+});
+
+test('the streaming door: same key, models and cap, stream on, the event stream handed back untouched; errors are answers', async () => {
+  const env = { ANTHROPIC_API_KEY: 'sk-test-key' }; let seen = null;
+  const ok = await askClaudeStream(env, { model: 'claude-opus-9', max_tokens: 99999, messages: [] }, async (url, init) => { seen = { url, init }; return new Response('event: ping\ndata: {}\n\n', { status: 200 }); });
+  assert.equal(ok.ok, true); assert.equal(await new Response(ok.stream).text(), 'event: ping\ndata: {}\n\n');
+  const sent = JSON.parse(seen.init.body); assert.deepEqual([sent.model, sent.max_tokens, sent.stream], [HQ_MODELS[0], 4000, true]);
+  assert.equal(seen.init.headers.authorization, 'Bearer sk-test-key'); assert.ok(!seen.init.body.includes('sk-test-key'));
+  const bad = await askClaudeStream(env, {}, async () => new Response(JSON.stringify({ error: { message: 'output_config.effort: not permitted' } }), { status: 400 }));
+  assert.deepEqual([bad.ok, bad.status, bad.error], [false, 400, 'output_config.effort: not permitted']);
+  assert.equal((await askClaudeStream(env, {}, async () => { throw new Error('offline'); })).ok, false);
+  assert.equal((await askClaudeStream({}, {})).ok, false);
+  // the plain door still never streams
+  let plain = null; await askClaude(env, { stream: true, messages: [] }, async (u, init) => { plain = JSON.parse(init.body); return new Response('{}', { status: 200 }); });
+  assert.equal('stream' in plain, false);
 });
 
 test('the entrypoint answers through the same call', async () => {
