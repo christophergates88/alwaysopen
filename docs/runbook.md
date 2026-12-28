@@ -490,13 +490,18 @@ Two different things can stop. What happens to Always Open and Gates HQ in each:
 
 - **His Claude account or plan stops** (scheduled tasks, Claude pages, a Claude chat to fix things). Nothing in this
   Worker needs it: Max, texting, the site, the app, every timer here and the weekly backup email keep running. The
-  Failsafe's watch used to be only a Claude scheduled task; now `src/failsafewatch.js` is its backup on this Worker's
-  10-minute timer (cron line `failsafe-watch`). It stands by while the Claude watch's last line (hq_kv 'failsafe'
-  `watch.at`) is under 26 hours old, then watches with the same 3, 4 and 5-day rules, finishes any stop that didn't reach
-  his contact within 30 minutes, and tells him once when it takes over. Its check-in link is `/hq/fs/<ci>` (a GET shows
-  the page; only the button, a POST, checks him in). Gates HQ 2 has the Failsafe screen (stop, turn back on, away, a
-  drill), so the Claude page isn't needed either. Only Claude can switch off Claude scheduled tasks or cancel open
-  Robinhood orders; the Claude watch does those if it still runs.
+  Failsafe doesn't need it either: since Dec 27, 2026 `src/failsafewatch.js` leads, on this Worker's 10-minute timer
+  (cron line `failsafe-watch`). It warns after 3 and 4 quiet days (never at night, never less than 12 hours before a
+  stop), stops after 5, reaches his contact by email and text, and tells him. His contact's email carries its own link,
+  "I have these"; a tap there, or a reply (it comes in through hello@, is forwarded to his inbox and read by
+  `src/mailin.js`), is written down. With neither in 3 days, the second person named in the row (`backup`) gets the same
+  instructions, once. A sign of life the database won't read is not counted as silence: it waits up to 6 hours, then
+  tells him and goes on with the others. Both links are `/hq/fs/<token>` (a GET shows the page; only the button, a POST,
+  does anything). Gates HQ 2 has the Failsafe screen (stop, turn back on, away, a drill).
+  The Claude scheduled task "Failsafe watch" only helps now: it reads hq_kv 'failsafe' `cloud.mode` "lead" and `cloud.at`,
+  looks for an email he sent, switches off Claude's scheduled tasks and cancels open Robinhood orders. If `cloud.at` goes
+  40 minutes old it is the full watch again and tells him. To put Claude back in charge, set `lead` to "claude" in that
+  row: this Worker then stands by, and takes over when the Claude watch has missed two runs.
 - **Claude's API stops** (an outage, or the credits run out). Max switches to the free Cloudflare model on his own
   (`brain()` in `src/voice.js`; two failed hourly checks put every call on it until Claude answers again). Texts Gates
   HQ would answer go to him with a push instead (`src/hqtexts.js`), plans from texts and mail wait and are read again

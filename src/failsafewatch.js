@@ -1,33 +1,41 @@
-// The Failsafe's backup watch, in the cloud (Nov 29, 2026). Christopher asked "If Claude stops for me how do we make
-// sure ... Failsafe ... continue to work", then "Go do all of it". Until now the Failsafe's watch was only a Claude
-// scheduled task ("Failsafe watch", 8:12 AM and 7:12 PM) and its page a Claude page. If his Claude plan lapsed or
-// Claude went down, it would never trip, and the person he named would never get his letter.
+// The Failsafe's watch, in the cloud. It leads (Dec 27, 2026): nothing in the Failsafe needs Claude any more.
 //
-// This runs on Always Open's own 10-minute timer, on Gates HQ's database (hqEnv), and works the same row the Claude watch
-// and both Failsafe pages use (hq_kv 'failsafe'). Each part writes down that it's done in the fields the Claude watch
-// already reads, so nothing goes twice, whoever gets there first.
-//   - While the Claude watch is running (its last watch line under 26 hours old), this only stands by.
-//   - When the Claude watch has missed two runs in a row, this watches with the same rules: a warning after 3 quiet
-//     days and after 4 (phone push, a Gates HQ 2 card, an email, each with a check-in link), and a stop after 5. It
-//     tells him once, the first time it takes over (that also means his Claude scheduled tasks stopped).
-//   - A stop that hasn't reached his contact 30 minutes after it started is finished here: texts answered as him off,
-//     the letter by email (Always Open's mail, replies go to his Gmail) and the text (from his number, through the Mac),
-//     and he is told. A stop from Gates HQ 2 (by 'gateshq2') or from here (by 'cloud') is finished at once.
-//   - What needs Claude and stays with the Claude watch, if it still runs: switching off Claude scheduled tasks (they
-//     stop with Claude anyway) and cancelling open Robinhood orders (only reachable through Claude).
-//   - Turn back on from Gates HQ 2 leaves an all-clear for his contact here (allclear), sent on the next run.
-//   - A drill asked for from Gates HQ 2 (drill_req) emails him, never his contact, exactly what the backup would send.
-// His contact's name, email and phone live only in that private row ('katie'), never in this public code.
-// The check-in link (/hq/fs/<ci>) is the backup's own: "I'm here" and nothing else. Its token (ci) is made here once.
+// Nov 29, 2026: "If Claude stops for me how do we make sure ... Failsafe ... continue to work". This began as a backup
+// that stood by while a Claude scheduled task ("Failsafe watch") did the work. Dec 23: "Upgrade this. It's depending on
+// Claude"; the task was reworded to be a helper, but this side was never written, so Claude kept leading. Dec 27: he
+// said "build it". Now this does all of it, on Always Open's 10-minute timer and Gates HQ's database (hqEnv), on the
+// row everything else works too (hq_kv 'failsafe'):
+//   - 3 quiet days, then 4: a warning each (phone push, a Gates HQ 2 card, an email, each with a check-in link), held
+//     until 7 AM at night. 5 quiet days: a stop, never less than 12 hours after a warning went out.
+//   - A stop, from here or from Gates HQ 2: texts answered as him off, his contact's email and text, and he is told.
+//     A stop someone else started gets 30 minutes to finish first.
+//   - His contact's email has a link of its own ("I have these"). A tap there, or any reply (replies come in through
+//     hello@, are forwarded to his inbox and seen by mailin.js), records that she has it, and he is told.
+//   - No answer in 3 days (backup.after_h): the second person he named gets the same instructions by email, once.
+//   - Turn back on leaves an all-clear for his contact (allclear); the second person gets one too if he was emailed.
+//   - A drill (drill_req) emails him, never anyone else, exactly what his contact would get.
+// The Claude watch reads cloud.mode "lead" and cloud.at (under 40 minutes old) and only helps: it looks for an email he
+// sent, switches off Claude's scheduled tasks and cancels open Robinhood orders, none of which this can reach. When
+// cloud.at goes old it is the full watch again. Every part is claimed before it's done and written down in the fields
+// both read, so nothing goes twice. A row with lead "claude" puts it back the way it was: this stands by, and takes over
+// when the Claude watch has missed two runs.
+// A sign of life that can't be read is not a quiet day: the watch waits (up to 6 hours) before it judges without it.
+// Names, emails and phone numbers live only in that private row ('katie', 'backup'), never in this public code.
+// The links (/hq/fs/<token>): his check-in ("I'm here") and his contact's "I have these". Two tokens, made here once.
 import { hqEnv } from './hqdb.js';
 import { proofMode, sealTrip, tripSealed } from './failsafeproof.js';
+import { isNight } from './push.js';
 
 const MIN = 60e3, H = 60 * MIN, DAY = 24 * H;
 export const CLAUDE_QUIET_MS = 26 * H;   // the Claude watch runs twice a day: 26 hours means two runs missed
 export const GRACE_MS = 30 * MIN;        // a stop someone else started gets this long to finish before this finishes it
 const CLAIM_MS = 15 * MIN;               // a part claimed by a run that died is free again after this
+export const WARNED_MS = 12 * H;         // a silence stop never comes sooner than this after a warning
+export const BLIND_MS = 6 * H;           // how long a sign that can't be read holds the watch back
+const CLAUDE_TURN_MS = 14 * H;           // an email Claude sent is answered in his Gmail, which only Claude can see: it gets a run first
 const SITE = 'https://alwaysopenoffice.com';
 const FROM = { email: 'reminders@alwaysopenoffice.com', name: "Chris's Failsafe" };
+const REPLIES = 'hello@alwaysopenoffice.com';   // forwarded to his inbox first, then read by mailin.js (contactReplied)
 const EMAIL_RX = /^[^\s@<>"]+@[^\s@<>"]+\.[A-Za-z]{2,}$/;
 
 const iso = t => new Date(t).toISOString();
@@ -75,22 +83,28 @@ async function put(h, sets, cond) {
   return +((r && r.meta && r.meta.changes) || 0);
 }
 // One part of a stop, taken by one run only: the claim is written before the work, and only where the part isn't done.
-async function claim(h, part, doneField, now) {
+async function claim(h, part, doneField, now, cond) {
   const r = await h.DB.prepare("UPDATE hq_kv SET v = json_set(v, '$.trip." + part + "_claim', ?1) WHERE k = 'failsafe' AND json_extract(v, '$.state') = 'tripped' " +
-    "AND IFNULL(json_extract(v, '$.trip." + doneField + "'), '') = '' AND IFNULL(json_extract(v, '$.trip." + part + "_claim'), '') < ?2").bind(iso(now), iso(now - CLAIM_MS)).run();
+    "AND IFNULL(json_extract(v, '$.trip." + doneField + "'), '') = '' AND IFNULL(json_extract(v, '$.trip." + part + "_claim'), '') < ?2" + (cond || '')).bind(iso(now), iso(now - CLAIM_MS)).run();
   return +((r && r.meta && r.meta.changes) || 0) === 1;
 }
 
 // His last sign of life: the same signs the Claude watch counts (I'm here, a tap or a question in Gates HQ 2, a text he
-// wrote himself, a text he approved, an email it saw him send), and the end of away mode.
+// wrote himself, a text he approved, an email it saw him send), and the end of away mode. missed: the signs that could not
+// be read just now (tried twice), so a database hiccup is never taken for silence.
 export async function lastSign(h, v, now) {
-  const q = async sql => { try { const r = await h.DB.prepare(sql).first(); return r ? r.t : null; } catch (e) { return null; } };
+  const missed = [];
+  const q = async (sql, w) => {
+    for (let i = 0; i < 2; i++) { try { const r = await h.DB.prepare(sql).first(); return [r ? r.t : null, w]; } catch (e) { /* once more */ } }
+    missed.push(w);
+    return [null, w];
+  };
   const list = [
     [v.checkin_at, "you tapped I'm here"],
-    [await q("SELECT MAX(at) AS t FROM hqb_actions WHERE actor = 'you'"), 'a tap in Gates HQ 2'],
-    [await q('SELECT MAX(at) AS t FROM hqb_asks'), 'a question you asked Gates HQ 2'],
-    [await q('SELECT MAX(at) AS t FROM hq_text_lessons'), 'a text you wrote'],
-    [await q("SELECT MAX(sent_at) AS t FROM hq_text_out WHERE kind IN ('suggest', 'job') AND status IN ('sending', 'sent', 'done')"), 'a text you approved'],
+    await q("SELECT MAX(at) AS t FROM hqb_actions WHERE actor = 'you'", 'a tap in Gates HQ 2'),
+    await q('SELECT MAX(at) AS t FROM hqb_asks', 'a question you asked Gates HQ 2'),
+    await q('SELECT MAX(at) AS t FROM hq_text_lessons', 'a text you wrote'),
+    await q("SELECT MAX(sent_at) AS t FROM hq_text_out WHERE kind IN ('suggest', 'job') AND status IN ('sending', 'sent', 'done')", 'a text you approved'),
     [v.watch && v.watch.gmail_seen, 'an email you sent']
   ];
   let t = 0, why = '';
@@ -98,7 +112,7 @@ export async function lastSign(h, v, now) {
   const away = ms(v.away_until);
   if (away && away <= now && away > t) { t = away; why = 'the end of away mode'; }
   if (!t) { t = Math.min(ms(v.armed_at) || now, now); why = 'when the Failsafe was turned on'; }
-  return { t, why };
+  return { t, why, missed };
 }
 const hoursOf = v => Math.max(48, (+v.days || 5) * 24);
 
@@ -147,7 +161,8 @@ const FALLBACK_TEXT = "This is an automatic email from the Failsafe Chris set up
 
 // The letter is plain text (headings in capitals, "- " items, "  - " sub-items); the email gets this HTML version too,
 // the same way the Failsafe page draws it.
-export function letterHtml(reason, text) {
+// ask: the contact's own "I have these" button, between the reason and the letter.
+export function letterHtml(reason, text, ask) {
   const F = 'font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;';
   let html = '', items = [];
   const flush = () => {
@@ -167,7 +182,9 @@ export function letterHtml(reason, text) {
   }
   flush();
   const top = reason ? '<p style="' + F + 'font-size:16px;margin:0 0 12px;padding:10px 12px;background:#fff4f2;border-left:4px solid #d92d20;font-weight:600;color:#1d1f23">' + esc(reason) + '</p>' : '';
-  return top + '<div style="' + F + 'font-size:16px;line-height:1.5;color:#1d1f23;max-width:620px">' + html + '</div>';
+  const btn = ask ? '<p style="' + F + 'font-size:16px;margin:0 0 6px"><a href="' + esc(ask.url) + '" style="display:inline-block;padding:14px 22px;background:#1a7f4b;color:#ffffff;border-radius:10px;font-weight:700;text-decoration:none">I have these</a></p>' +
+    '<p style="' + F + 'font-size:15px;margin:0 0 16px;color:#4a4f57">' + esc(ask.note) + '</p>' : '';
+  return top + btn + '<div style="' + F + 'font-size:16px;line-height:1.5;color:#1d1f23;max-width:620px">' + html + '</div>';
 }
 export function reasonLine(t, now) {
   if (t.reason === 'button') return "Chris pressed his Failsafe stop button on " + fmtET(ms(t.at) || now) + ' Eastern.';
@@ -176,10 +193,20 @@ export function reasonLine(t, now) {
 export function contactText(reason) {
   const why = reason === 'button' ? 'Chris pressed his emergency stop' : "Chris hasn't checked in for 5 days";
   return "Automatic message from Chris's Failsafe: " + why + ', so all of his automatic systems have stopped. Nothing is urgent. ' +
-    "Your instructions are in your email (subject: Chris's Failsafe). If you can reach Chris, he can turn it back on.";
+    "Your instructions are in your email (subject: Chris's Failsafe). Please open it and tap I have these. If you can reach Chris, he can turn it back on.";
 }
 export const ALL_CLEAR_TEXT = "Automatic message from Chris's Failsafe: all clear. Chris turned his systems back on. Nothing for you to do.";
 const link = v => SITE + '/hq/fs/' + v.ci;
+const daysWords = hrs => { const d = Math.round(hrs / 24); return plural(d, 'day'); };
+const afterH = v => Math.max(24, +(v.backup && v.backup.after_h) || 72);
+const secondName = v => String((v.backup && v.backup.name) || '').slice(0, 60);
+// what his contact is asked to do, at the top of the email (a letter that already says what happens after 3 days isn't repeated)
+function askOf(v, letter) {
+  const s = /\bwithin \d+ days\b/i.test(letter || '') ? '' : secondName(v);
+  return { url: SITE + '/hq/fs/' + v.ak, note: 'Tap it, or just reply "got it", so the Failsafe knows this reached you.' + (s ? ' No answer in ' + daysWords(afterH(v)) + ', and the same instructions go to ' + s + '.' : '') };
+}
+const askText = a => 'I HAVE THESE: ' + a.url + '\n' + a.note.replace(/^Tap it/, 'Tap that link') + '\n\n';
+const answered = t => !!(t.katie_ack_at || t.katie_replied_at);
 
 // ---------- the watch ----------
 // x (tests): { mail, push }. Returns one line for the cron log.
@@ -188,31 +215,45 @@ export async function fsWatch(env, now, x) {
   const h = hqEnv(env);
   let v = await readFs(h);
   if (!v) return 'no failsafe';
-  if (!v.ci) { await put(h, [['$.ci', token()]], " AND IFNULL(json_extract(v, '$.ci'), '') = ''"); v = await readFs(h); }
+  for (const k of ['ci', 'ak']) if (!v[k]) { await put(h, [['$.' + k, token()]], " AND IFNULL(json_extract(v, '$." + k + "'), '') = ''"); v = await readFs(h); }
+  const leads = v.lead !== 'claude';
+  const claudeAt = ms(v.watch && v.watch.at);
   const out = [];
   if (v.drill_req && !(v.cloud_drill && ms(v.cloud_drill.at) >= ms(v.drill_req))) out.push(await drill(env, h, v, now, x));
   if (v.state === 'tripped') {
     // two proofs (Dec 16, 2026): a stop is believed only when sealed, or when it's a silence stop and he really was quiet
     const pr = await proven(env, h, v, now);
+    if (!pr.ok && pr.wait) { out.push("a stop that can't be checked yet: " + pr.why); return out.join(' '); }
     if (!pr.ok && proofMode(env) === 'enforce') { out.push(await refuse(env, h, v, pr, now, x)); return out.join(' '); }
     if (!pr.ok && !(v.proof && v.proof.trip_at === String((v.trip || {}).at || ''))) await put(h, [['$.proof', { at: iso(now), ok: false, why: pr.why, mode: 'watch', trip_at: String((v.trip || {}).at || '') }, true]]);
-    out.push(await finish(env, h, await readFs(h), now, x)); return out.join(' ');
+    out.push(await finish(env, h, await readFs(h), now, x));
+    const s2 = await second(env, h, await readFs(h), now, x);
+    if (s2) out.push(s2);
+    // still here, still leading: the Claude watch reads this
+    if (leads) await put(h, [['$.cloud', Object.assign({}, v.cloud, { at: iso(now), mode: 'lead', claude_at: claudeAt ? iso(claudeAt) : '', result: out.join(' ').slice(0, 300) }), true]]);
+    return out.join(' ');
   }
   if (v.state !== 'armed') { out.push(v.state ? 'state ' + v.state : 'no state'); return out.join(' '); }
   if (v.allclear && !v.allclear.sent_at) out.push(await allClear(env, h, v, now, x));
-  const claudeAt = ms(v.watch && v.watch.at);
-  if (claudeAt && now - claudeAt < CLAUDE_QUIET_MS) {
+  const s3 = await allClearSecond(env, h, v, now, x);
+  if (s3) out.push(s3);
+  if (!leads && claudeAt && now - claudeAt < CLAUDE_QUIET_MS) {
     await put(h, [['$.cloud', { at: iso(now), mode: 'standby', claude_at: iso(claudeAt) }, true]]);
     out.push('standby: the Claude watch ran ' + agoWords(now - claudeAt));
     return out.join(' ');
   }
-  // the Claude watch has missed two runs: this one watches
+  // this one watches: it leads, or the Claude watch it was told to stand behind has missed two runs
   const ls = await lastSign(h, v, now);
   const trip = hoursOf(v), w1h = trip - 48, w2h = trip - 24;
   const quietH = Math.floor((now - ls.t) / H);
-  const took = (v.cloud && v.cloud.took_over_at) || '';
-  const line = r => put(h, [['$.cloud', { at: iso(now), mode: 'watching', claude_at: claudeAt ? iso(claudeAt) : '', took_over_at: took || iso(now), last_seen: iso(ls.t), why: ls.why, quiet_h: quietH, result: r }, true]]);
-  if (!took) {
+  const was = v.cloud || {};
+  const took = leads ? '' : was.took_over_at || '';
+  const blind = ls.missed.length ? ms(was.blind_since) || now : 0;
+  const word = leads ? 'leading' : 'watching';
+  let late = was.claude_late || '', told = was.blind_told || '';
+  const line = r => put(h, [['$.cloud', Object.assign({ at: iso(now), mode: leads ? 'lead' : 'watching', claude_at: claudeAt ? iso(claudeAt) : '', last_seen: iso(ls.t), why: ls.why, quiet_h: quietH, result: r },
+    leads ? {} : { took_over_at: took || iso(now) }, late ? { claude_late: late } : {}, blind ? { blind_since: iso(blind), blind_to: ls.missed.join(', ') } : {}, blind && told ? { blind_told: told } : {}), true]]);
+  if (!leads && !took) {
     // tell him once: this also means his Claude scheduled tasks aren't running
     await line('took over');
     const since = claudeAt ? 'since ' + fmtET(claudeAt) : 'yet';
@@ -220,17 +261,38 @@ export async function fsWatch(env, now, x) {
     await pushHim(env, x, { title: 'Failsafe: the backup is watching', body, priority: 'default', tags: 'shield' });
     await mailOne(env, x, env.MAIL_TO, "Failsafe: Claude's watch stopped, the backup took over", body + '\n\nCheck in any time: ' + link(v) + '\n\nSent by your Failsafe.', '', '');
   }
+  // while this leads, a Claude helper that stopped changes nothing here, but his other Claude tasks stopped with it: said once
+  if (leads && claudeAt && now - claudeAt >= CLAUDE_QUIET_MS && late !== iso(claudeAt) && !isNight(now)) {
+    late = iso(claudeAt);
+    await line('the Claude helper is late');
+    const body = "Claude's helper for your Failsafe hasn't run since " + fmtET(claudeAt) + ". Your Failsafe doesn't need it and is still watching. But your other Claude scheduled tasks have probably stopped too.";
+    await pushHim(env, x, { title: 'Your Claude tasks may have stopped', body, priority: 'default', tags: 'shield' });
+    await mailOne(env, x, env.MAIL_TO, 'Your Claude scheduled tasks may have stopped', body + '\n\nSent by your Failsafe.', '', '');
+  }
+  // a sign it hasn't been able to read for 6 hours: he is told once, and it goes on with the signs it can read
+  if (blind && now - blind >= BLIND_MS && !told && !isNight(now)) {
+    told = iso(now);
+    await line('cannot read ' + ls.missed.join(', '));
+    const body = "Your Failsafe can't read one of your signs of life (" + ls.missed.join(', ') + "), so it could think you've gone quiet when you haven't. Tap I'm here to be safe, and tell Claude: the Failsafe can't read its signs.";
+    await pushHim(env, x, { title: "Failsafe: it can't read one of its signs", body, priority: 'high', tags: 'warning', click: link(v) });
+    await mailOne(env, x, env.MAIL_TO, "Failsafe: it can't read one of its signs", body + '\n\nTap to check in: ' + link(v) + '\n\nSent by your Failsafe.', '', '');
+  }
   const away = ms(v.away_until);
-  if (away > now) { await line('away until ' + fmtET(away)); out.push('watching: away until ' + fmtET(away)); return out.join(' '); }
+  if (away > now) { await line('away until ' + fmtET(away)); out.push(word + ': away until ' + fmtET(away)); return out.join(' '); }
   const warn = v.warn || {};
   if (quietH < w1h) {
     if (warn.w1 || warn.w2) await put(h, [['$.warn', {}, true]]);
     const r = 'Last sign of you ' + agoWords(now - ls.t) + ' (' + ls.why + ').';
-    await line(r); out.push('watching: ' + r); return out.join(' ');
+    await line(r); out.push(word + ': ' + r); return out.join(' ');
   }
-  if (quietH < w2h && !warn.w1) { out.push(await warning(env, h, v, ls, 'w1', Math.floor(w1h / 24), now, x)); await line(out[out.length - 1]); return out.join(' '); }
-  if (quietH >= w2h && quietH < trip && !warn.w2) { out.push(await warning(env, h, v, ls, 'w2', Math.floor(w2h / 24), now, x)); await line(out[out.length - 1]); return out.join(' '); }
-  if (quietH >= trip) {
+  // quiet, but one of the signs couldn't be read: that is not proof of silence. Wait for it before warning or stopping.
+  if (blind && now - blind < BLIND_MS) { const r = 'Waiting: could not read ' + ls.missed.join(', ') + ', so quiet days are not counted yet.'; await line(r); out.push(word + ': ' + r); return out.join(' '); }
+  const warnedAt = Math.max(ms(warn.w1), ms(warn.w2));
+  const due = quietH < w2h ? (warn.w1 ? '' : 'w1') : quietH < trip ? (warn.w2 ? '' : 'w2') : warnedAt ? '' : 'w2';
+  if (due && isNight(now)) { const r = 'A warning is due. It goes at 7 AM, not at night.'; await line(r); out.push(word + ': ' + r); return out.join(' '); }
+  const stopAt = Math.max(ls.t + trip * H, (due ? now : warnedAt) + WARNED_MS);
+  if (due) { out.push(await warning(env, h, v, ls, due, Math.floor(Math.min(quietH, trip) / 24), stopAt, now, x)); await line(out[out.length - 1]); return out.join(' '); }
+  if (quietH >= trip && now >= stopAt) {
     const mine = { at: iso(now), reason: 'silence', by: 'cloud', last_seen: iso(ls.t) };
     mine.seal = await sealTrip(env, mine);
     const ch = await put(h, [['$.state', 'tripped'], ['$.trip', mine, true], ['$.warn', {}, true]], " AND json_extract(v, '$.state') = 'armed'");
@@ -238,21 +300,21 @@ export async function fsWatch(env, now, x) {
     out.push(await finish(env, h, await readFs(h), now, x));
     return out.join(' ');
   }
-  const r = Math.floor(quietH / 24) + ' quiet days, warning already sent. It stops everything ' + fmtET(ls.t + trip * H) + ' unless you check in.';
-  await line(r); out.push('watching: ' + r);
+  const r = Math.floor(quietH / 24) + ' quiet days, warning already sent. It stops everything ' + fmtET(stopAt) + ' unless you check in.';
+  await line(r); out.push(word + ': ' + r);
   return out.join(' ');
 }
 
-async function warning(env, h, v, ls, slot, days, now, x) {
+async function warning(env, h, v, ls, slot, days, stopAt, now, x) {
   // claimed first, so two runs never warn twice
   if (!(await put(h, [['$.warn.' + slot, iso(now)]], " AND json_extract(v, '$.state') = 'armed' AND IFNULL(json_extract(v, '$.warn." + slot + "'), '') = ''"))) return 'warning ' + slot + ' already sent';
-  const left = leftWords(ls.t + hoursOf(v) * H - now), who = (v.katie && v.katie.name) || 'your contact';
+  const left = leftWords(stopAt - now), who = (v.katie && v.katie.name) || 'your contact';
   const L = link(v);
   const p = await pushHim(env, x, { title: "Failsafe: tap I'm here", body: 'No sign of you for ' + days + ' days. In ' + left + ' it stops everything and emails ' + who + '. Tap to check in.', priority: 'high', tags: 'warning', click: L });
   await card(h, 'failsafe-warn-' + iso(ls.t).slice(0, 10) + '-' + days, now, "Tap I'm here: your Failsafe stops in " + left, 'No sign of you for ' + days + " days. Tap I'm here, or Done here, to keep everything running.", L);
   const m = await mailOne(env, x, env.MAIL_TO, 'Failsafe: no sign of you for ' + days + ' days',
     'Your Failsafe stops everything and emails ' + who + ' in ' + left + ' unless you check in.\n\nTap to check in: ' + L + '\n\nAny tap in Gates HQ 2 counts too.\n\n' +
-    "Sent by your Failsafe's Cloudflare backup (the Claude watch hasn't run" + (ms(v.watch && v.watch.at) ? ' since ' + fmtET(ms(v.watch.at)) : '') + ').', '', '');
+    (v.lead !== 'claude' ? 'Sent by your Failsafe.' : "Sent by your Failsafe's Cloudflare backup (the Claude watch hasn't run" + (ms(v.watch && v.watch.at) ? ' since ' + fmtET(ms(v.watch.at)) : '') + ').'), '', '');
   return 'WARNING ' + days + ' days quiet (push ' + p + ', email ' + m + '); stops in ' + left;
 }
 
@@ -266,6 +328,7 @@ export async function proven(env, h, v, now) {
     const ls = await lastSign(h, v, at);
     const away = ms(v.away_until);
     const quietH = (at - ls.t) / H;
+    if (ls.missed.length && quietH >= hoursOf(v) - 1 && now - at < BLIND_MS) return { ok: false, wait: true, why: 'could not read ' + ls.missed.join(', ') };
     if (!(away > at) && quietH >= hoursOf(v) - 1) {
       const seal = await sealTrip(env, t);
       if (seal) await put(h, [['$.trip.seal', seal]], " AND json_extract(v, '$.state') = 'tripped' AND IFNULL(json_extract(v, '$.trip.at'), '') = '" + String(t.at || '').replace(/[^0-9TZ:.-]/g, '') + "'");
@@ -316,7 +379,8 @@ async function finish(env, h, v, now, x) {
     else if (await claim(h, 'katie_email', 'katie_email_at', now)) {
       const L = await letterOf(h), subject = (L && L.subject) || FALLBACK_SUBJECT, text = (L && L.final_text) || ((k.name ? k.name + ',\n' : '') + FALLBACK_TEXT);
       const reason = reasonLine(t, now);
-      const r = await mailOne(env, x, k.email, subject, reason + '\n\n' + text, letterHtml(reason, text), env.MAIL_TO || '');
+      const ask = askOf(v, text);
+      const r = await mailOne(env, x, k.email, subject, reason + '\n\n' + askText(ask) + text, letterHtml(reason, text, ask), REPLIES);
       if (r === 'sent') { await put(h, [['$.trip.katie_email_at', iso(now)], ['$.trip.katie_email_by', 'cloud']]); done.push((k.name || 'your contact') + ' emailed'); }
       else { await put(h, [['$.trip.katie_email_claim', '']]); failed.push((k.name || 'your contact') + "'s email (" + r + ')'); }
     }
@@ -353,6 +417,70 @@ async function finish(env, h, v, now, x) {
   return 'STOP finished here: ' + (done.join('; ') || 'nothing left') + (failed.length ? '. Not yet: ' + failed.join('; ') : '');
 }
 
+// Nobody answered: the second person he named (the row's backup {name, email, after_h}) gets the same instructions, once.
+// 3 days after his contact was emailed, or after the stop itself when her email never went. A tap on "I have these" or a
+// reply stops it. The field names (dad_email_at, katie_...) are the ones the Claude watch reads, so only one of them sends.
+async function second(env, h, v, now, x) {
+  const t = (v && v.trip) || {}, b = (v && v.backup) || {}, k = (v && v.katie) || {};
+  if (!v || v.state !== 'tripped' || t.dad_email_at || answered(t) || !(b.name || b.email)) return '';
+  const mailed = ms(t.katie_email_at), from = mailed || ms(t.at);
+  if (!from) return '';
+  const at = from + afterH(v) * H + (mailed && t.katie_email_by !== 'cloud' ? CLAUDE_TURN_MS : 0);
+  if (now < at) return 'no answer yet: the second person is emailed ' + fmtET(at);
+  if (!EMAIL_RX.test(b.email || '')) return 'the second person has no email address on file';
+  if (!(await claim(h, 'dad_email', 'dad_email_at', now, " AND IFNULL(json_extract(v, '$.trip.katie_ack_at'), '') = '' AND IFNULL(json_extract(v, '$.trip.katie_replied_at'), '') = ''"))) return '';
+  const who = k.name || 'His contact', name = secondName(v) || 'the second person', days = daysWords(afterH(v));
+  const L = await letterOf(h), text = (L && L.final_text) || FALLBACK_TEXT, reason = reasonLine(t, now);
+  const intro = 'This is an automatic email from the Failsafe Chris set up. It stopped his automatic systems on ' + fmtET(ms(t.at) || now) + ' Eastern' +
+    (mailed ? ' and emailed ' + who + ' the instructions below on ' + fmtET(mailed) + ' Eastern. There has been no answer in ' + days + ', so you are getting the same instructions.'
+      : '. The email to ' + who + " could not be sent, so you are getting the instructions instead.") +
+    ' Please try to reach Chris' + (k.name ? ' and ' + k.name : '') + '. Only Chris can turn his systems back on, from Gates HQ 2.';
+  const lead = mailed ? 'Below is exactly what ' + who + ' got.' : 'Below is what ' + who + ' was meant to get.';
+  const r = await mailOne(env, x, b.email, "Chris's Failsafe: " + (mailed ? who + " hasn't answered" : who + " couldn't be emailed"), intro + '\n\n' + lead + '\n\n' + reason + '\n\n' + text,
+    '<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;color:#1d1f23;max-width:620px"><p style="margin:0 0 10px">' + esc(intro) + '</p><p style="margin:0 0 16px">' + esc(lead) + '</p></div>' + letterHtml(reason, text), env.MAIL_TO || '');
+  if (r !== 'sent') { await put(h, [['$.trip.dad_email_claim', '']]); return "the second person's email did not go (" + r + '): tried again in 10 minutes'; }
+  await put(h, [['$.trip.dad_email_at', iso(now)], ['$.trip.dad_email_by', 'cloud']]);
+  const body = (mailed ? who + " didn't answer the Failsafe email in " + days : 'The Failsafe email to ' + who + ' could not be sent') + ', so ' + name + ' got the same instructions.';
+  await pushHim(env, x, { title: 'Failsafe: ' + name + ' was emailed', body, priority: 'high', tags: 'warning', click: link(v) });
+  await mailOne(env, x, env.MAIL_TO, 'Failsafe: ' + name + ' was emailed', body + '\n\nTo turn everything back on: open Gates HQ 2, tap All, then Failsafe, and hold Turn back on.\n\nSent by your Failsafe.', '', '');
+  return 'the second person was emailed';
+}
+// He turned it back on after the second person was emailed: that person hears it too, once.
+async function allClearSecond(env, h, v, now, x) {
+  const t = v.last_trip || {}, b = v.backup || {};
+  if (!t.dad_email_at || t.second_clear_at || now - (ms(t.rearmed_at) || ms(t.at)) > 14 * DAY || !EMAIL_RX.test(b.email || '')) return '';
+  if (!(await put(h, [['$.last_trip.second_clear_claim', iso(now)]], " AND IFNULL(json_extract(v, '$.last_trip.second_clear_at'), '') = '' AND IFNULL(json_extract(v, '$.last_trip.second_clear_claim'), '') < '" + iso(now - CLAIM_MS) + "'"))) return '';
+  const r = await mailOne(env, x, b.email, "All clear from Chris's Failsafe", "All clear: Chris turned his systems back on. Nothing for you to do.\n\nSent automatically by Chris's Failsafe.", '', env.MAIL_TO || '');
+  if (r !== 'sent') { await put(h, [['$.last_trip.second_clear_claim', '']]); return "the second person's all clear did not go (" + r + ')'; }
+  await put(h, [['$.last_trip.second_clear_at', iso(now)]]);
+  return 'the second person got the all clear';
+}
+
+// His contact answered by email (mailin.js, for every message that reaches hello@). Counted only when it is really from
+// that address: Cloudflare's own DMARC pass for its domain, one From line, not an out-of-office. Anything else still
+// reached his inbox; it just doesn't count here. Returns true when this message was that answer.
+export function reallyFrom(m, addr) {
+  const dom = (/@([a-z0-9.-]+)$/i.exec(String(addr || '')) || [])[1];
+  if (!m || !dom || m.auto || m.froms > 1) return false;
+  const a = String(m.auth || '');
+  if (!/^mx\.cloudflare\.net\s*;/i.test(a)) return false;
+  const got = /(?:^|[;\s])dmarc=pass\b[^;]*?\bheader\.from=([a-z0-9.-]+)(?=[\s;]|$)/i.exec(a);
+  return !!got && got[1].toLowerCase() === dom.toLowerCase();
+}
+export async function contactReplied(env, m, now, x) {
+  now = now || Date.now(); x = x || {};
+  try {
+    const h = hqEnv(env), v = await readFs(h);
+    const t = (v && v.trip) || {}, k = (v && v.katie) || {};
+    if (!v || v.state !== 'tripped' || !t.katie_email_at || !EMAIL_RX.test(k.email || '')) return false;
+    const { emailKey } = await import('./leadmail.js');
+    if (emailKey(m.from) !== emailKey(k.email) || !reallyFrom(m, m.from)) return false;
+    const first = await put(h, [['$.trip.katie_replied_at', iso(now)]], " AND json_extract(v, '$.state') = 'tripped' AND IFNULL(json_extract(v, '$.trip.katie_replied_at'), '') = ''");
+    if (first && !answered(t)) await pushHim(env, x, { title: 'Failsafe: ' + (k.name || 'your contact') + ' answered', body: (k.name || 'Your contact') + ' replied to the Failsafe email. It is in your inbox.', priority: 'default', tags: 'white_check_mark', click: link(v) });
+    return true;
+  } catch (e) { return false; }
+}
+
 async function allClear(env, h, v, now, x) {
   if (!(await put(h, [['$.allclear.claim', iso(now)]], " AND IFNULL(json_extract(v, '$.allclear.sent_at'), '') = '' AND IFNULL(json_extract(v, '$.allclear.claim'), '') < '" + iso(now - CLAIM_MS) + "'"))) return 'all clear: another run has it';
   const a = v.allclear || {}, k = v.katie || {}, did = [];
@@ -374,18 +502,20 @@ async function drill(env, h, v, now, x) {
   if (!EMAIL_RX.test(k.email || '')) notes.push("no email address on file for your contact");
   if (!ph10(k.phone)) notes.push('no phone number on file for your contact');
   if (!L) notes.push('no letter saved (the short fallback letter would go)');
+  if (v.backup && !EMAIL_RX.test(v.backup.email || '')) notes.push('no email address on file for the second person');
   const reason = 'Example: Chris pressed his Failsafe stop button on ' + fmtET(now) + ' Eastern.';
   const text = (L && L.final_text) || FALLBACK_TEXT;
-  const intro = "This is a drill of your Failsafe's Cloudflare backup. Nothing was stopped. Below is exactly what " + (k.name || 'your contact') +
-    " would get from the backup (it comes from Always Open's mail; a reply goes to your Gmail).";
-  const r = await mailOne(env, x, env.MAIL_TO, '[DRILL] ' + ((L && L.subject) || FALLBACK_SUBJECT), intro + '\n\n' + reason + '\n\n' + text,
-    '<p style="font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:15px;margin:0 0 12px;padding:10px 12px;background:#eef6ff;border-left:4px solid #2563eb">' + esc(intro) + '</p>' + letterHtml(reason, text), '');
+  const ask = askOf(v, text), s = secondName(v);
+  const intro = 'This is a drill of your Failsafe. Nothing was stopped. Below is exactly what ' + (k.name || 'your contact') +
+    " would get (it comes from Always Open's mail; a reply lands in your Gmail)." + (s ? ' With no tap and no reply in ' + daysWords(afterH(v)) + ', ' + s + ' would get the same.' : '') + ' You can try the link: with nothing stopped it changes nothing.';
+  const r = await mailOne(env, x, env.MAIL_TO, '[DRILL] ' + ((L && L.subject) || FALLBACK_SUBJECT), intro + '\n\n' + reason + '\n\n' + askText(ask) + text,
+    '<p style="font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:15px;margin:0 0 12px;padding:10px 12px;background:#eef6ff;border-left:4px solid #2563eb">' + esc(intro) + '</p>' + letterHtml(reason, text, ask), '');
   if (r !== 'sent') notes.unshift('the drill email did not send (' + r + ')');
   await put(h, [['$.cloud_drill', { at: iso(now), ok: r === 'sent' && !notes.length, sent: r === 'sent', note: notes.join('; ') }, true]]);
   return 'drill: email ' + r + (notes.length ? ' (' + notes.join('; ') + ')' : '');
 }
 
-// ---------- the check-in link: /hq/fs/<ci> ----------
+// ---------- the links: /hq/fs/<ci> (his check-in) and /hq/fs/<ak> (his contact's "I have these") ----------
 function page(title, body, status) {
   const html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<meta name="robots" content="noindex"><title>' + esc(title) + '</title><style>' +
@@ -398,12 +528,13 @@ function page(title, body, status) {
 }
 // env: the whole worker env (the check-in reads Gates HQ's database through hqEnv). A GET never changes anything, so a
 // mail scanner opening the link can't check him in; the button is a POST.
-export async function handleCheckin(req, env, tok, now) {
-  now = now || Date.now();
+export async function handleCheckin(req, env, tok, now, x) {
+  now = now || Date.now(); x = x || {};
   const nf = () => page('Not found', '<h1>Not found</h1>', 404);
   if (!/^[A-Za-z0-9]{32}$/.test(tok || '')) return nf();
   const h = hqEnv(env);
   const v = await readFs(h).catch(() => null);
+  if (v && v.ak && v.ak !== v.ci && sameText(tok, v.ak)) return ackPage(req, env, h, v, now, x);
   if (!v || !v.ci || !sameText(tok, v.ci)) return nf();
   if (v.state === 'tripped') {
     return page('Failsafe stopped', '<h1 class="stop">STOPPED</h1><p>Your Failsafe stopped everything on ' + esc(fmtET(ms(v.trip && v.trip.at) || now)) + '.</p>' +
@@ -420,4 +551,20 @@ export async function handleCheckin(req, env, tok, now) {
     : '<p class="' + (warn ? 'warn' : 'ok') + '">Last sign of you: ' + esc(agoWords(quiet)) + ', ' + esc(ls.why) + '.</p>' +
       '<p class="dim">If you go quiet, it stops everything in ' + esc(leftWords(ls.t + hoursOf(v) * H - now)) + '.</p>';
   return page('Failsafe', '<h1>FAILSAFE</h1>' + state + '<form method="post"><button type="submit">I\'M HERE</button></form>');
+}
+// His contact's page. It can say "I have these" and nothing else: it never checks him in and never turns anything back on.
+async function ackPage(req, env, h, v, now, x) {
+  if (v.state !== 'tripped') return page("Chris's Failsafe", '<h1 class="ok">ALL CLEAR</h1><p>Nothing is stopped right now, so there is nothing to do here.</p>');
+  const t = v.trip || {}, s = secondName(v), k = v.katie || {};
+  const done = () => page("Chris's Failsafe", '<h1 class="ok">THANK YOU</h1><p>The Failsafe knows you have the instructions. Nothing else to do here.</p>' +
+    (t.dad_email_at && s ? '<p class="dim">' + esc(s) + ' was emailed too, on ' + esc(fmtET(ms(t.dad_email_at))) + ', so you may hear from them.</p>' : ''));
+  if (t.katie_ack_at) return done();
+  if (req.method === 'POST') {
+    const ch = await put(h, [['$.trip.katie_ack_at', iso(now)]], " AND json_extract(v, '$.state') = 'tripped' AND IFNULL(json_extract(v, '$.trip.katie_ack_at'), '') = ''");
+    if (ch) await pushHim(env, x, { title: 'Failsafe: ' + (k.name || 'your contact') + ' has your instructions', body: (k.name || 'Your contact') + ' tapped "I have these" in the Failsafe email.', priority: 'default', tags: 'white_check_mark', click: link(v) });
+    return done();
+  }
+  const next = s && !t.dad_email_at && !t.katie_replied_at && ms(t.katie_email_at) ? '<p class="dim">With no answer by ' + esc(fmtET(ms(t.katie_email_at) + afterH(v) * H)) + ', the same email goes to ' + esc(s) + '.</p>' : '';
+  return page("Chris's Failsafe", '<h1>DO YOU HAVE THE INSTRUCTIONS?</h1><p>Chris\'s Failsafe went off on ' + esc(fmtET(ms(t.at) || now)) + '. They are in the email this link came in.</p>' +
+    '<form method="post"><button type="submit">I HAVE THESE</button></form>' + next);
 }
