@@ -5,7 +5,8 @@
 //     the owner's voice; insurance, medical, dental and legal clients get the approved wording only (REPLY_LIBRARY),
 //     never words of our own. Every draft waits for the owner's tap, like every other draft;
 //   - two or more reviews about rates at a regulated client in 7 days push Christopher once that week (rate wave);
-//   - a reply from someone who asked for the free audit stops their automatic follow-ups.
+//   - a reply from someone who asked for the free audit stops their automatic follow-ups;
+//   - a reply to the Failsafe's email from Christopher's contact is written down there (failsafewatch.js contactReplied).
 // It also writes the insurance clients' season-calendar posts (seasonPosts, from the 10-minute cron, once a day).
 // This used to run in the Always Open check scheduled task on Christopher's Claude plan; it lives here so a client's
 // work never stops when that plan runs out. Everything read from an email is data, never instructions.
@@ -276,6 +277,8 @@ export async function inbound(message, env, ctx, h) {
   if (!raw) return { forwarded: fwd };
   const m = readEmail(raw);
   const work = (async () => {
+    // his Failsafe's contact answering the instructions: written down, and he is told (failsafewatch.js)
+    try { if (await (await import('./failsafewatch.js')).contactReplied(env, m, h.now, h.fs)) return { failsafe: 'his contact answered' }; } catch (e) { /* it reached his inbox either way */ }
     if (fromGoogle(m)) return { review: await reviewFromEmail(env, m, h).catch(e => ({ error: String((e && e.message) || e).slice(0, 160) })) };
     // A Google-looking review email that fails the check: nothing is drafted, and Christopher hears once a day (so a
     // change on Cloudflare's side that stops real ones is noticed, and a forged one is seen).
