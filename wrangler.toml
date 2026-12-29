@@ -33,6 +33,12 @@ binding = "HQDB"
 database_name = "alwaysopen"
 database_id = "d1ca8165-65de-4bf3-97a3-899037682ff2"
 
+# Gates HQ's own worker, for the check that it is running (src/hqbrainlink.js). Cloudflare refuses a fetch from one
+# Worker to another on this account by its workers.dev address (error 1042), so the check asks through this. Dec 29, 2026.
+[[services]]
+binding = "BRAIN"
+service = "gates-hq-brain"
+
 # Emails each website request to Christopher (Cloudflare Email Routing: only addresses verified on the account can
 # receive; the code sends to MAIL_TO, kept on the worker, see above).
 [[send_email]]

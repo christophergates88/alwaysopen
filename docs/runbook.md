@@ -128,6 +128,8 @@ Scheduled tasks, turn on "Always Open check" (or tell Claude to).
 | `max-backup` | Claude failed two checks in a row, so every call is on the backup model | console.anthropic.com (credits, status); it switches back by itself when Claude answers |
 | `line-cap:<client>` | 120 minutes or 80 calls in a day on one line (callers past it get the voicemail; robocall voicemails are filed as spam, no push) | The calls in the owner's app: storm or real rush? Raise `DAY_MINUTE_CAP` in `src/minutes.js` if real |
 | (ping) `texting registration cancelled` | A client left 60 days ago: their texting campaign was deleted at Twilio so its monthly carrier fee ($2 to $10) stops; the brand stays | Nothing. If they come back, it restarts at the campaign step by itself; Max's number is kept a year |
+| (push) `Gates HQ has stopped` | Gates HQ's cloud hasn't done its 5-minute work for 15 minutes and fails its health check twice in a row. Said once, 20 to 30 minutes after it stops (a stop between 10 PM and 7 AM is said at 7); `Gates HQ is back` follows | Cloudflare dashboard, Workers and Pages, `gates-hq-brain`: its last deployment and its logs |
+| (push) `Gates HQ is not answering its check` | Its own work still runs, but this Worker can't reach its health page for 40 minutes. Said once | Open Gates HQ. If it loads, nothing is down and the check itself is broken: hq_kv `brain-watch` has `why`, and `src/hqbrainlink.js` is the code |
 | `quiet-line:<client>` | A busy line had no calls for a week | Twilio number webhook, then ask the owner about forwarding |
 | `quiet-profile:<client>` | A profile's reviews stopped | The owner's reconnect card, then the profile's managers in Google |
 | `deploy` | A deploy failed or rolled back | The Actions tab; the alert says which check failed |
@@ -144,6 +146,20 @@ Loud at night only: a number that no longer reaches us (`health:twilio-numbers`)
 The 7 AM push says "all good" only when the checks are green, last night's test call passed, no background job is failed or stalled, and Max is not on his backup model; otherwise its title names the first thing wrong and it comes at high priority. It arrives every morning; if it does not arrive, that is itself the alarm, and the outside monitor
 backs it up. Plain `/health` (what the outside monitor reads) only goes red for the site, the database, the keys, the
 10-minute jobs and the phone numbers; `/health?all=1` shows everything, as the ops board does.
+
+### The watch on Gates HQ (src/hqbrainlink.js, cron line `gates-hq-brain`)
+
+Every 10 minutes this Worker asks Gates HQ's own Worker, `gates-hq-brain`, how it is, and keeps the answer in the
+`alwaysopen` database, hq_kv `brain-watch`. Healthy is `fails: 0` and `alerted: false`, with `okAt` under 20 minutes old.
+
+**Dec 29, 2026, what broke:** the check fetched the brain's `workers.dev` address, and Cloudflare refuses that between
+two Workers of one account (error 1042, a 404). A healthy Gates HQ read as stopped for about two weeks, a false
+"stopped" went out, and a real stop would have said nothing. The same refusal hit Gates HQ's own checks of two other
+Workers on Dec 15. **Now:** it asks through a service binding (`BRAIN` in `wrangler.toml`), and it says "stopped" only
+when Gates HQ's own 5-minute mark (hq_kv `brain-tick`) is old too, so a broken check can neither pass for a stop nor hide
+one. **What guards it:** `test/hqbrainlink.test.js` stops a deploy if any of our Workers is asked by a `workers.dev`
+address without a binding. **What it can't see:** the binding doesn't go over the internet, so if only the public
+address were down while Gates HQ kept working, this check would still read healthy.
 
 ## The client app's long screens fold (src/apppage.js `fold`)
 
