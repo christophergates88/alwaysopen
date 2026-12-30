@@ -69,7 +69,9 @@ export async function opsAlert(env, type, who, detail) {
     // At night it arrives silently (push.js) and waits in ops_night for the 7 AM push; the email goes either way.
     const loud = NIGHT_LOUD.has(kind);
     if (!loud && isNight(now)) await env.DB.prepare('INSERT INTO ops_night (at, type, detail) VALUES (?1, ?2, ?3)').bind(new Date(now).toISOString(), kind, scrub(detail).slice(0, 200)).run().catch(() => {});
-    if (env.NTFY_URL) jobs.push(push(env, { title, body, priority: 'high', tags: 'warning', loud }).catch(() => {}));
+    // the few that may wake him (Max unreachable) are chased until his phone answers (critical.js); the email is below
+    if (loud) jobs.push((async () => (await import('./critical.js')).critical(env, { title, body, loud, topic: kind, mail: false }))().catch(() => {}));
+    else if (env.NTFY_URL) jobs.push(push(env, { title, body, priority: 'high', tags: 'warning', loud }).catch(() => {}));
     if (env.EMAIL && env.MAIL_FROM && env.MAIL_TO) {
       const e = alertEmail(ex, { detail: scrub(detail).slice(0, 600), who: one(who).slice(0, 40), more, at: now });
       const raw = rawEmail({ fromName: 'Always Open alerts', from: env.MAIL_FROM, to: env.MAIL_TO, subject: (ex.urgent ? 'BROKEN: ' : '') + title }, e.text, e.html);
@@ -197,6 +199,11 @@ export async function slowChecks(env, h) {
       const fine = r.status === 400 && /BadDeviceToken|DeviceTokenNotForTopic/.test(t);
       out.push({ name: 'apple-push', ok: fine, why: fine ? '' : 'Apple answered ' + r.status + ' ' + one(t).slice(0, 60) + ': owners may not be getting pushes' });
     } catch (e) { out.push({ name: 'apple-push', ok: false, why: 'Apple push could not be reached: ' + one(e && e.message).slice(0, 80) }); }
+  }
+  // The critical alerts' own road, Apple straight to the Gates HQ app (critical.js): open right now?
+  if (env.APNS_KEY && env.APNS_KEY_ID && env.HQDB) {
+    try { const { criticalReady } = await import('./critical.js'); const c = await criticalReady(env, h.fetch ? { fetch: h.fetch, jwt: h.apnsJwt, now: h.now } : { now: h.now }); out.push({ name: 'critical-alerts', ok: c.ok, why: c.why }); }
+    catch (e) { out.push({ name: 'critical-alerts', ok: true, why: '' }); }
   }
   // Phone pushes: ntfy refuses this server now and then (its free tier is limited per address, and Workers share
   // addresses), so what matters is whether pushes are reaching the phone one way or another (push.js).

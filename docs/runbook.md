@@ -130,6 +130,7 @@ Scheduled tasks, turn on "Always Open check" (or tell Claude to).
 | (ping) `texting registration cancelled` | A client left 60 days ago: their texting campaign was deleted at Twilio so its monthly carrier fee ($2 to $10) stops; the brand stays | Nothing. If they come back, it restarts at the campaign step by itself; Max's number is kept a year |
 | (push) `Gates HQ has stopped` | Gates HQ's cloud hasn't done its 5-minute work for 15 minutes and fails its health check twice in a row. Said once, 20 to 30 minutes after it stops (a stop between 10 PM and 7 AM is said at 7); `Gates HQ is back` follows | Cloudflare dashboard, Workers and Pages, `gates-hq-brain`: its last deployment and its logs |
 | (push) `Gates HQ is not answering its check` | Its own work still runs, but this Worker can't reach its health page for 40 minutes. Said once | Open Gates HQ. If it loads, nothing is down and the check itself is broken: hq_kv `brain-watch` has `why`, and `src/hqbrainlink.js` is the code |
+| `health:critical-alerts` | The alerts that must reach his phone can't go straight there: Apple refuses our key for the Gates HQ app, or the app has given no address. They still go by ntfy, email and text | Open the Gates HQ app once. If it stays, check `APNS_KEY` and `APNS_KEY_ID` in the Worker's secrets |
 | `quiet-line:<client>` | A busy line had no calls for a week | Twilio number webhook, then ask the owner about forwarding |
 | `quiet-profile:<client>` | A profile's reviews stopped | The owner's reconnect card, then the profile's managers in Google |
 | `deploy` | A deploy failed or rolled back | The Actions tab; the alert says which check failed |
@@ -160,6 +161,33 @@ when Gates HQ's own 5-minute mark (hq_kv `brain-tick`) is old too, so a broken c
 one. **What guards it:** `test/hqbrainlink.test.js` stops a deploy if any of our Workers is asked by a `workers.dev`
 address without a binding. **What it can't see:** the binding doesn't go over the internet, so if only the public
 address were down while Gates HQ kept working, this check would still read healthy.
+
+### Alerts that must reach his phone (src/critical.js, cron line `critical-alerts`)
+
+A push service answering 200 only means it accepted the push. On Dec 29, 2026 one was marked done and never arrived, so
+the alerts that matter (Gates HQ stopped or back, the loud ops alerts, the Failsafe's) go through `critical()`:
+
+1. At once, three ways: straight to the Gates HQ app through Apple (a new line on the lock screen, with sound), ntfy, and
+   an email (ops alerts and the Failsafe send their own).
+2. The app hands in the new line's token when it shows. That is the phone's own word, and the only thing written as
+   reached by `phone`.
+3. No word in 30 seconds: one text from our number, 7 AM to 10 PM, or any hour when it is loud; 6 a day at most. Twilio
+   saying `delivered` is written as reached by `text`.
+4. Neither: the 10-minute job tries again, three times in all, within a day.
+
+Every alert is a row in `hq_alerts` (database `alwaysopen`, kept 90 days):
+
+| Column | What it means |
+|---|---|
+| `apple`, `ntfy`, `mail` | What each service answered. `accepted` or `sent` is not proof it arrived |
+| `text_status` | Twilio's word: `accepted`, `sent`, `delivered`, `undelivered`, or why no text went |
+| `reached_at`, `reached_by` | When something at his end answered, and what: `phone` or `text`. Empty: nothing has |
+
+The hourly check `critical-alerts` asks Apple about a made-up phone: no push goes, and it says so if our Apple key or the
+app's address stops working. To send a real test, marked "Test:", put a row in hq_kv: k `alert-test`, v
+`{"title":"...","body":"..."}`. The next 10-minute run sends it once.
+
+`push_queue` rows with via `chased` belong to these alerts; `sent` there still only means ntfy or the Mac accepted it.
 
 ## The client app's long screens fold (src/apppage.js `fold`)
 

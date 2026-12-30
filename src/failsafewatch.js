@@ -142,7 +142,11 @@ async function mailOne(env, x, to, subject, text, html, replyTo) {
 }
 async function pushHim(env, x, p) {
   if (x.push) return x.push(p);
-  try { return await (await import('./push.js')).push(env, p); } catch (e) { return 'failed'; }
+  // the ones he must see (tap I'm here, everything is stopped) are chased until his phone answers (critical.js)
+  try {
+    if (p.priority === 'high') { const a = await (await import('./critical.js')).critical(env, Object.assign({ mail: false }, p)); return a.reached_by || a.ntfy || 'failed'; }
+    return await (await import('./push.js')).push(env, p);
+  } catch (e) { return 'failed'; }
 }
 async function card(h, id, now, title, detail, link) {
   try {
