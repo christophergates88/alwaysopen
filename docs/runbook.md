@@ -187,7 +187,8 @@ The hourly check `critical-alerts` asks Apple about a made-up phone: no push goe
 app's address stops working. To send a real test, marked "Test:", put a row in hq_kv: k `alert-test`, v
 `{"title":"...","body":"..."}`. The next 10-minute run sends it once.
 
-`push_queue` rows with via `chased` belong to these alerts; `sent` there still only means ntfy or the Mac accepted it.
+`push_queue` rows with via `chased` belong to these alerts; `done` there still only means ntfy or the Mac accepted it.
+One ntfy refuses for 10 minutes is dropped, so an old alarm never turns up late.
 
 ## The client app's long screens fold (src/apppage.js `fold`)
 
