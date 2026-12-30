@@ -69,7 +69,8 @@ export function sendPriority(r, now) {
   const asked = r.orig || r.priority || 'default';
   return !+r.loud && isNight(now) ? 'low' : asked;
 }
-// p: { title, body, priority, tags, click }. Returns 'sent', 'queued' or 'off'.
+// p: { title, body, priority, tags, click, chased }. Returns 'sent' (ntfy accepted it, which is not the same as his phone
+// having it), 'queued' or 'off'. chased: critical.js follows this one to the phone and sends its own text, so none here.
 export async function push(env, p, h) {
   if (!env.NTFY_URL) return 'off';
   p = p || {};
@@ -79,8 +80,8 @@ export async function push(env, p, h) {
   try { await ensurePush(env); await note(env, 'direct', why ? 'failed: ' + why : 'ok'); } catch (e) { /* the push itself is what matters */ }
   if (!why) return 'sent';
   try {
-    await env.DB.prepare("INSERT INTO push_queue (at, title, body, priority, tags, click, status, why, orig, loud) VALUES (?1,?2,?3,?4,?5,?6,'queued',?7,?8,?9)")
-      .bind(new Date().toISOString(), String(p.title || '').slice(0, 200), String(p.body || '').slice(0, 3000), String(p.priority || 'default').slice(0, 12), String(p.tags || '').slice(0, 120), String(p.click || '').slice(0, 500), why, String(orig).slice(0, 12), p.loud ? 1 : 0).run();
+    await env.DB.prepare("INSERT INTO push_queue (at, title, body, priority, tags, click, status, why, orig, loud, via) VALUES (?1,?2,?3,?4,?5,?6,'queued',?7,?8,?9,?10)")
+      .bind(new Date().toISOString(), String(p.title || '').slice(0, 200), String(p.body || '').slice(0, 3000), String(p.priority || 'default').slice(0, 12), String(p.tags || '').slice(0, 120), String(p.click || '').slice(0, 500), why, String(orig).slice(0, 12), p.loud ? 1 : 0, p.chased ? 'chased' : '').run();
     return 'queued';
   } catch (e) { return 'off'; }
 }
@@ -162,7 +163,7 @@ async function cronOne(env, now, h) {
   // 2. Important ones still waiting: one text for all of them.
   // one the Mac relay took within its lease is on its way there (it reports back), so it isn't texted as well
   const onMac = r => r.status === 'out' && r.out_at && now - Date.parse(r.out_at) < LEASE_MS;
-  const late = waiting.filter(r => r.status !== 'done' && !onMac(r) && HIGH.has(String(r.orig || r.priority).toLowerCase()) && now - Date.parse(r.at) >= TEXT_AFTER_MS);
+  const late = waiting.filter(r => r.status !== 'done' && r.via !== 'chased' && !onMac(r) && HIGH.has(String(r.orig || r.priority).toLowerCase()) && now - Date.parse(r.at) >= TEXT_AFTER_MS);
   const to = env.OPS_TEXT_TO || '';
   const hour = +new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/New_York' }).format(new Date(now));
   const textable = late.filter(r => +r.loud || (hour >= 8 && hour < 21));   // a loud one (Max unreachable, money out) at any hour

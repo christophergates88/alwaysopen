@@ -18,7 +18,7 @@ const JOBS = { radar: 'Rate-Shock Radar', rivals: 'Competitor Watch', board: 'th
   callbacks: 'callback reminders', checkins: 'three-day check-in calls', 'calls-out': 'Max\'s outbound calls', fullmax: 'Full Max', 'texting-registration': 'texting registration',
   funding: 'the money watch', 'launch-watch': 'the Google and Meta approval watch', 'google-profile': 'Google profile posting', 'max-line-setup': 'new client phone lines',
   'texts-for-owners': 'appointment texts', 'assistants-check': 'the assistants check', 'monthly-report': 'the monthly report', 'fill-my-week': 'Fill my week',
-  'google-connections': 'the Google connection check', 'lead-follow-ups': 'lead follow-up emails', 'phone-push': 'phone alerts', voicemail: 'voicemail', 'missed-texts': 'missed-call texts',
+  'google-connections': 'the Google connection check', 'lead-follow-ups': 'lead follow-up emails', 'phone-push': 'phone alerts', 'critical-alerts': 'the alerts that must reach you', voicemail: 'voicemail', 'missed-texts': 'missed-call texts',
   'test-call': 'the 4 AM test call', checks: 'the promise checks', 'mailed-letters': 'mailed letters', 'audit-retry': 'free audit retries', 'slow-checks': 'the hourly checks',
   backup: 'the weekly backup', morning: 'the 7 AM all-clear', minutes: 'Max\'s minutes', social: 'Always Open\'s Facebook posts', 'photo-posts': 'photo posts',
   'our-review-asks': 'review asks', 'hear-max': 'Hear Max', voice: 'Max\'s phone line', 'season-posts': 'the insurance season posts', 'google-queue': 'the Google posting reminder', demo: 'the demo account\'s nightly refresh' };
@@ -30,6 +30,7 @@ const HEALTH = {
   'max-line': ['Max\'s phone line is missing a setting', 'Calls may not reach Max.', claude('Max\'s line setup is broken, fix it now.'), true],
   stripe: ['Payments can\'t be checked', 'Stripe isn\'t answering, so signups and billing may fail.', claude('Stripe stopped answering Always Open.'), false],
   'apple-push': ['Owners aren\'t getting iPhone alerts', 'Apple turned down our push key.', claude('Apple push for Always Open is broken.'), false],
+  'critical-alerts': ['Your most important alerts have lost their fastest way to you', 'They still go by ntfy, text and email.', 'Open the Gates HQ app once. If you get this again tomorrow, ' + claude('critical alerts can\'t reach the Gates HQ app through Apple.'), false],
   ntfy: ['Your phone alerts aren\'t getting through', 'The push service is refusing our alerts.', 'Make a new access token in the ntfy app (Account, Access tokens), then on your Mac tap "Set ntfy token".', false],
   'twilio-numbers': ['Callers can\'t reach Max on a number', 'A Max number is pointed somewhere else or isn\'t in the account.', claude('a Max number isn\'t answering, fix it now.'), true],
   backup: ['The weekly backup didn\'t happen', 'There\'s no fresh copy of the data.', claude('the Always Open backup didn\'t run.'), false],
