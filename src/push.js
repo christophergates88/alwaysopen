@@ -180,7 +180,9 @@ async function cronOne(env, now, h) {
     }
   }
   // 3. Anything a day old is dropped (it also went by email); old rows are cleared.
-  const old = waiting.filter(r => r.status !== 'done' && now - Date.parse(r.at) >= DROP_AFTER_MS);
+  // A critical alert's copy goes after 10 minutes: critical.js has reached him another way or is still trying, and a
+  // "has stopped" turning up hours later would be a false alarm.
+  const old = waiting.filter(r => r.status !== 'done' && !onMac(r) && now - Date.parse(r.at) >= (r.via === 'chased' ? TEXT_AFTER_MS : DROP_AFTER_MS));
   if (old.length) { await env.DB.batch(old.map(x => env.DB.prepare("UPDATE push_queue SET status = 'dropped', done_at = ?1 WHERE id = ?2").bind(iso(now), x.id))); dropped = old.length; }
   await env.DB.prepare("DELETE FROM push_queue WHERE status IN ('done', 'dropped') AND at < ?1").bind(iso(now - KEEP_MS)).run();
   return { waiting: waiting.length - sent - texted - dropped, sent, texted, dropped };
@@ -218,7 +220,7 @@ export async function pushHealth(env, now, h) {
     } catch (e) { /* still refused, as far as we know */ }
   }
   if (tk && /^refused/.test(tk.v || '')) return { ok: false, why: 'ntfy turned down the account token (' + tk.v + '), so pushes are going without it, on the free limits. Make a new token at ntfy.sh, Account, Access tokens, and set it with “Set ntfy token” on the Mac' };
-  const stuck = await env.DB.prepare("SELECT COUNT(*) AS n, MIN(at) AS first FROM push_queue WHERE status IN ('queued', 'out') AND at < ?1").bind(new Date(now - 15 * 60e3).toISOString()).first();
+  const stuck = await env.DB.prepare("SELECT COUNT(*) AS n, MIN(at) AS first FROM push_queue WHERE status IN ('queued', 'out') AND via != 'chased' AND at < ?1").bind(new Date(now - 15 * 60e3).toISOString()).first();
   const relay = await env.DB.prepare("SELECT at FROM push_meta WHERE k = 'relay'").first().catch(() => null);
   const d = await env.DB.prepare("SELECT at, v FROM push_meta WHERE k = 'direct'").first().catch(() => null);
   const relayMin = relay ? Math.round((now - Date.parse(relay.at)) / 60e3) : null;

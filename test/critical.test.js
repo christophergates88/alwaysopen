@@ -135,6 +135,8 @@ test("ntfy's queue leaves a chased push's text to critical.js, and still sends i
   await DB.prepare('UPDATE push_queue SET at = ?1').bind(iso(NOON - 20 * MIN)).run();
   await P.pushCron(env, NOON, { fetch: no.fetch, text: async b => { texts.push(b); return { ok: true }; } });
   assert.equal(texts.length, 1); assert.match(texts[0], /B/); assert.doesNotMatch(texts[0], /A: a/);
+  // its copy is dropped, not left to turn up hours later as a false alarm
+  assert.equal((await DB.prepare("SELECT status FROM push_queue WHERE title = 'A'").first()).status, 'dropped');
 });
 
 test('the hourly check: a key Apple takes and an address from the app, or it says which is missing', async () => {
