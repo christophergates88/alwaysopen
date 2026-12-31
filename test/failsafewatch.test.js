@@ -36,6 +36,13 @@ const toContact = t => t.mail.filter(m => m.to === CONTACT.email);
 const toSecond = t => t.mail.filter(m => m.to === SECOND.email);
 const toMe = t => t.mail.filter(m => m.to === 'me@example.com');
 
+test('no alert, email or page sends him to a menu that is gone', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/failsafewatch.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /\bAll, then Failsafe/);
+  assert.equal((src.match(/Systems, then Failsafe/g) || []).length, 4);
+});
+
 test('lead "claude": stands by while the Claude watch runs: nothing sent, a check-in token made once', async () => {
   const t = await setup({ lead: 'claude', watch: { at: iso(NOW - 5 * HR) }, checkin_at: iso(NOW - 200 * HR) });
   assert.match(await W.fsWatch(t.env, NOW, t.x), /^standby/);
@@ -116,6 +123,9 @@ test('5 quiet days: it stops everything and reaches his contact once, by email a
   assert.match(txt.results[0].body, /hasn't checked in for 5 days/);
   assert.ok(v.trip.katie_email_at); assert.equal(v.trip.katie_text_id, String(txt.results[0].id)); assert.ok(v.trip.chris_told_at); assert.ok(v.trip.cloud_done_at);
   assert.ok(t.pushes.some(p => /everything is stopped/.test(p.title)));
+  // where he turns it back on: Systems, then Failsafe (the All screen is gone from Gates HQ's menu since Dec 20, 2026)
+  assert.match(t.pushes.find(p => /everything is stopped/.test(p.title)).body, /Systems, then Failsafe/);
+  assert.match(toMe(t).find(m => /stopped everything/.test(m.subject)).text, /tap Systems, then Failsafe, and hold Turn back on/);
   assert.equal(toMe(t).length, 1);
   // again and again: nothing more goes
   const before = t.mail.length + t.pushes.length;

@@ -406,12 +406,12 @@ async function finish(env, h, v, now, x) {
     const fresh = await readFs(h), ft = (fresh && fresh.trip) || t;
     const what = t.reason === 'button' ? 'You pressed stop' : '5 quiet days';
     const parts = [ft.katie_email_at ? (k.name || 'Your contact') + ' emailed' : '', ft.katie_text_id ? 'texted' : ''].filter(Boolean).join(' and ');
-    await pushHim(env, x, { title: 'Failsafe: everything is stopped', body: what + '. Texts answered as you are off' + (parts ? ', ' + parts : '') + '. Turn it back on in Gates HQ 2: All, then Failsafe.', priority: 'high', tags: 'rotating_light', click: link(v) });
+    await pushHim(env, x, { title: 'Failsafe: everything is stopped', body: what + '. Texts answered as you are off' + (parts ? ', ' + parts : '') + '. Turn it back on in Gates HQ: Systems, then Failsafe.', priority: 'high', tags: 'rotating_light', click: link(v) });
     await mailOne(env, x, env.MAIL_TO, 'Your Failsafe stopped everything',
       'Your Failsafe stopped everything (' + what.toLowerCase() + ', ' + fmtET(at) + ').\n\n' +
       (done.length ? 'Done: ' + done.join('; ') + '.\n' : '') + (failed.length ? 'Not done yet (it tries again every 10 minutes): ' + failed.join('; ') + '.\n' : '') +
-      '\nWhat only Claude can do: switch off your Claude scheduled tasks and cancel open Robinhood orders. If the Claude watch still runs, it does those on its next run.\n\n' +
-      'To undo it: open Gates HQ 2, tap All, then Failsafe, and hold Turn back on.\n\nSent by your Failsafe.', '', '');
+      '\nYour trading on the Mac stops by itself and cancels its open orders (the Mac has to be on). If you have Claude scheduled tasks running, the Claude watch switches them off on its next run.\n\n' +
+      'To undo it: open Gates HQ, tap Systems, then Failsafe, and hold Turn back on.\n\nSent by your Failsafe.', '', '');
     await put(h, [['$.trip.chris_told_at', iso(now)]]);
     done.push('you were told');
   }
@@ -446,7 +446,7 @@ async function second(env, h, v, now, x) {
   await put(h, [['$.trip.dad_email_at', iso(now)], ['$.trip.dad_email_by', 'cloud']]);
   const body = (mailed ? who + " didn't answer the Failsafe email in " + days : 'The Failsafe email to ' + who + ' could not be sent') + ', so ' + name + ' got the same instructions.';
   await pushHim(env, x, { title: 'Failsafe: ' + name + ' was emailed', body, priority: 'high', tags: 'warning', click: link(v) });
-  await mailOne(env, x, env.MAIL_TO, 'Failsafe: ' + name + ' was emailed', body + '\n\nTo turn everything back on: open Gates HQ 2, tap All, then Failsafe, and hold Turn back on.\n\nSent by your Failsafe.', '', '');
+  await mailOne(env, x, env.MAIL_TO, 'Failsafe: ' + name + ' was emailed', body + '\n\nTo turn everything back on: open Gates HQ, tap Systems, then Failsafe, and hold Turn back on.\n\nSent by your Failsafe.', '', '');
   return 'the second person was emailed';
 }
 // He turned it back on after the second person was emailed: that person hears it too, once.
@@ -542,7 +542,7 @@ export async function handleCheckin(req, env, tok, now, x) {
   if (!v || !v.ci || !sameText(tok, v.ci)) return nf();
   if (v.state === 'tripped') {
     return page('Failsafe stopped', '<h1 class="stop">STOPPED</h1><p>Your Failsafe stopped everything on ' + esc(fmtET(ms(v.trip && v.trip.at) || now)) + '.</p>' +
-      '<p class="dim">To turn it back on: open Gates HQ 2, tap All, then Failsafe, and hold Turn back on.</p>');
+      '<p class="dim">To turn it back on: open Gates HQ, tap Systems, then Failsafe, and hold Turn back on.</p>');
   }
   if (req.method === 'POST') {
     const ch = await put(h, [['$.checkin_at', iso(now)], ['$.warn', {}, true]], " AND json_extract(v, '$.state') = 'armed'");
