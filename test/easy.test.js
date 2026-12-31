@@ -55,7 +55,8 @@ test('the page opens only with the ops key, the board link or the board cookie, 
   assert.match(await B.easyLink(env), /^https:\/\/alwaysopenoffice\.com\/ops\/easy\?t=[0-9]{8}[0-9a-f]{32}&go$/);
 });
 
-test('one big button, a count and the time it takes, then one card at a time in the order worth doing', async () => {
+test('one big button, a count and the time it takes, then one card at a time in the order worth doing', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });   // the message in world() is dated then: on the real clock this began failing a month later
   const { env } = await world();
   const html = await (await get(env, '/ops/easy?t=' + await B.boardToken(env))).text();
   // (this test worker has no email, texting or phone settings, so its own checks fail: those are cards too, as live)
